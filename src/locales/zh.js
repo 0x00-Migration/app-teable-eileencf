@@ -1,4 +1,4 @@
 export default {
-  intro: '编辑 index.html 和 src/main.js，acdev dev 会自动刷新页面。',
+  intro: 'Teable 多维表格正在迁移到 Dopame OS，这一版还只是工程骨架，功能尚未接入。',
   status: '语言 {language} · {time}',
 }
