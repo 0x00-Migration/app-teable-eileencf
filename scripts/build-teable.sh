@@ -124,6 +124,9 @@ EOF
   # Bun applies tsconfig "paths" to the files it loads, which would send @teable/* imports back
   # to TypeScript sources that are not there; the image has no tsconfig files either.
   find "$out" -name 'tsconfig*.json' -not -path '*/node_modules/.pnpm/*' -delete
+  # Install scripts leave Node's compile cache behind (node_modules/.tmp, readable by the
+  # builder only): not part of the app, and a package build by another user cannot copy it.
+  find "$out" -type d -name .tmp -path '*/node_modules/.tmp' -prune -exec rm -rf {} +
   du -sh "$out"
 }
 
