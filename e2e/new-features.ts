@@ -13,10 +13,16 @@ const session = process.env.ACDEV_SESSION ? ['--session', process.env.ACDEV_SESS
 const csvFile = process.env.TEABLE_TEST_CSV
 
 const run = (...args: string[]) => Bun.spawnSync([acdev, ...args, ...session], { stderr: 'pipe' })
-// The first of the app's windows that shows Teable (not the one that hosts the engine).
-const web = () => run('webs').stdout.toString().split('\n')
+// The app's windows that show Teable (not the one that hosts the engine), and the one this
+// script works in: the first of them when it started.
+const webs = () => run('webs').stdout.toString().split('\n')
   .filter((line) => /^teable(#\d+)?\s+app\s+teable\s/.test(line) && !/background service|后台服务/.test(line))
-  .map((line) => line.split(/\s+/)[0])[0] ?? 'teable'
+  .map((line) => line.split(/\s+/)[0])
+let mine: string | undefined
+const web = () => (mine ??= webs()[0] ?? 'teable')
+// A file or link the system hands over shows in this window when it is in front, else in a new
+// window (which comes up in front): the first window for which `test` holds.
+const whichWindow = (test: string) => webs().find((name) => { try { return inWindow(test, name) === true } catch { return false } })
 function inWindow(code: string, where = web()): any {
   const done = run('eval', where, code)
   if (done.exitCode !== 0) throw new Error(`acdev eval: ${done.stderr.toString()}`)
@@ -94,7 +100,9 @@ await until('the space page', () => !shown())
 let handed = true
 try { inWindow(`import('acde:open').then((m) => m.open({ kind: 'open-link', url: ${JSON.stringify(link)} })).then(() => true)`, 'desktop') } catch { handed = false }
 if (!handed) feature(`openLink(${JSON.stringify(link)})`)
-check(`link: ${handed ? 'opened by the system' : 'opened (no desktop here: by the page itself)'}, the table shows`, (await until('the linked table', shown).catch(() => undefined)) === tabsId)
+const linked = await until('the linked table in a window', () => whichWindow(`location.pathname.includes('/table/${tabsId}')`)).catch(() => undefined)
+check(`link: ${handed ? 'opened by the system' : 'opened (no desktop here: by the page itself)'}, the table shows`, linked !== undefined,
+  linked === web() ? 'in this window' : `in a new window, ${linked}`)
 feature(`openLink('teable://open/../../admin')`)
 check('link: one that is not a table is refused', /teable/i.test(notice()) && shown() === tabsId, notice())
 
@@ -104,14 +112,18 @@ if (csvFile) {
   const count = () => (api('GET', `/base/${inWindow(`location.pathname`).match(/\/base\/(\w+)/)[1]}/table`) as any[]).filter((t) => t.name === name).length
   const before = count()
   run('open', 'teable', csvFile) // (acdev 1.2.3 prints "answered with null" and exits 1 though the file is opened)
-  const fileId = await until('the imported table shown', () => { const id = shown(); return id !== tabsId && /Imported|已导入/.test(notice()) && id })
-  check('file: one new table, named after the file, with rows', count() === before + 1 && rowsOf(fileId).length > 0, `${rowsOf(fileId).length} rows; ${notice()}`)
-  // A full page load makes the window anew and the system delivers the file again: not imported twice.
-  inWindow(`setTimeout(() => location.reload(), 200), true`)
+  const imported = `/Imported|已导入/.test(document.getElementById('acde-notice')?.textContent ?? '') && document.title.startsWith(${JSON.stringify(name)})`
+  const fileWeb = await until('the imported table shown in a window', () => whichWindow(imported))
+  const fileId = inWindow(`location.pathname`, fileWeb).match(/\/table\/(tbl\w+)/)[1]
+  check('file: one new table, named after the file, with rows', count() === before + 1 && rowsOf(fileId).length > 0,
+    `${rowsOf(fileId).length} rows, ${fileWeb === web() ? 'in this window' : `in a new window, ${fileWeb}`}`)
+  // A full page load makes a window anew and the system delivers the file again: not imported
+  // twice, neither by the window that shows it nor by one that passed it on.
+  for (const name of webs()) inWindow(`setTimeout(() => location.reload(), 200), true`, name)
   await Bun.sleep(3000)
-  await until('the page back', () => inWindow(`typeof window.__teableDopame === 'object'`), 60000)
+  for (const name of webs()) await until('the page back', () => inWindow(`typeof window.__teableDopame === 'object'`, name), 60000)
   await Bun.sleep(6000)
-  check('file: still one after the window reloads', count() === before + 1, `${count() - before} new`)
+  check('file: still one after the windows reload', count() === before + 1, `${count() - before} new`)
 } else {
   console.log('skip file: set TEABLE_TEST_CSV to a CSV file (in the guest for ACDEV_SESSION=vm)')
 }

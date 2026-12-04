@@ -10,8 +10,9 @@ bun_mount=() bun_setup='npm install --prefix /tmp/bun ${NPM_REGISTRY:+--registry
 if [ -n "${BUN_LINUX:-}" ]; then
   bun_mount=(-v "$BUN_LINUX:/opt/bun/bin/bun:ro") bun_setup='export PATH=/opt/bun/bin:$PATH'
 fi
-# As a user, not root: PostgreSQL refuses to run as root.
+# As a user, not root: PostgreSQL refuses to run as root. (${a[@]+...}: the bash of macOS, 3.2,
+# takes an empty array for an unset variable under set -u.)
 exec docker run --rm --platform linux/amd64 --user node \
-  -v "$root:/work:ro" -v "$pkg:/pkg:ro" "${bun_mount[@]}" -e NPM_REGISTRY \
+  -v "$root:/work:ro" -v "$pkg:/pkg:ro" ${bun_mount[@]+"${bun_mount[@]}"} -e NPM_REGISTRY \
   node:24.22.2-bookworm \
   bash -c "$bun_setup && bun --version && exec bash /work/scripts/test-package.sh /pkg"

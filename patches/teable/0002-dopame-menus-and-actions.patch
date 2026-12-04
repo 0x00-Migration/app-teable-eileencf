@@ -2,7 +2,7 @@ diff --git a/apps/nextjs-app/public/images/acde.js b/apps/nextjs-app/public/imag
 new file mode 100644
 --- /dev/null
 +++ b/apps/nextjs-app/public/images/acde.js
-@@ -0,0 +1,641 @@
+@@ -0,0 +1,687 @@
 +// Teable on Dopame OS: the window's menus, the actions agents can ask of the app
 +// (acde.config.jsonc "actions"), and what the Dopame OS version adds to Teable: files and links
 +// opened with Teable, a table made from the clipboard, a view copied as Markdown.
@@ -319,17 +319,13 @@ new file mode 100644
 +  })
 +  let listening = Infinity
 +  // Whether this is such a second delivery: acted on before, and here as soon as the page listens.
-+  const again = (mark) => opened.includes(mark) && performance.now() - listening < 3000
-+  // To the front: the person asked for the file or link from another app's window.
-+  const front = () => { try { window_.requestActivate() } catch {} }
++  // Whether a request came as soon as the page listened: the one the window was opened for, or
++  // such a second delivery of it.
++  const early = () => performance.now() - listening < 3000
 +
 +  // New feature 1: a CSV, TSV or Excel file opened with Teable (from the file manager, or handed
 +  // over by another app) becomes a new table in the base open here, and is shown.
-+  async function openFile(handle) {
-+    const file = await handle.getFile()
-+    const mark = `file ${file.name} ${file.size} ${file.lastModified}`
-+    if (again(mark)) return
-+    front()
++  async function openFile(file, mark) {
 +    try {
 +      return await importOpened(file)
 +    } catch (error) {
@@ -337,8 +333,38 @@ new file mode 100644
 +        opened.push(mark)
 +        throw error
 +      }
-+      notice(zh ? `请先注册或登录 Teable，之后会接着导入 ${file.name}。` : `Sign up or sign in to Teable first: ${file.name} is imported right after.`, 0)
++      // Signing in loads the page anew: the file is kept for the page that follows.
++      const kept = await waiting('readwrite', (store) => store.put({ file, at: Date.now() }, 'file')).then(() => true, () => false)
++      notice(kept
++        ? (zh ? `请先注册或登录 Teable，之后会接着导入 ${file.name}。` : `Sign up or sign in to Teable first: ${file.name} is imported right after.`)
++        : (zh ? `请先注册或登录 Teable，然后再打开一次 ${file.name}。` : `Sign up or sign in to Teable first, then open ${file.name} once more.`), 0)
 +    }
++  }
++  // The file that waits for the person to sign in (IndexedDB keeps a File with its content).
++  const waiting = (mode, run) => new Promise((resolve, reject) => {
++    const asked = indexedDB.open('teable-acde', 1)
++    asked.onupgradeneeded = () => asked.result.createObjectStore('waiting')
++    asked.onerror = () => reject(asked.error)
++    asked.onsuccess = () => {
++      const transaction = asked.result.transaction('waiting', mode)
++      const request = run(transaction.objectStore('waiting'))
++      transaction.oncomplete = () => { asked.result.close(); resolve(request?.result) }
++      transaction.onerror = transaction.onabort = () => { asked.result.close(); reject(transaction.error) }
++    }
++  })
++  // Imports it once somebody is signed in (each page asks as it loads); it waits half an hour.
++  async function importWaiting() {
++    const kept = await waiting('readonly', (store) => store.get('file')).catch(() => undefined)
++    if (!kept) return
++    const mark = `file ${kept.file.name} ${kept.file.size} ${kept.file.lastModified}`
++    const fresh = Date.now() - kept.at < 30 * 60000
++    if (fresh && (await fetch('/api/auth/user')).status === 401) return
++    // Taken out before the import: another window that loads now does not import it too.
++    await waiting('readwrite', (store) => store.delete('file'))
++    if (!fresh) return
++    // (a window opened for this file is given it again in a moment: it has been acted on)
++    opened.push(mark)
++    await importOpened(kept.file)
 +  }
 +  async function importOpened(file) {
 +    const mark = `file ${file.name} ${file.size} ${file.lastModified}`
@@ -450,19 +476,39 @@ new file mode 100644
 +
 +  // Files and links arrive as requests: to a window opened for them, or handed on by the
 +  // background-service window that was started for them (src/server.ts).
++  const waited = importWaiting().catch(told)
 +  listening = performance.now()
-+  window_.on('request', (request) => {
-+    if (request?.kind === 'open-file' && request.handle) openFile(request.handle).catch(told)
-+    else if (request?.kind === 'open-link') {
-+      const mark = `link ${request.url}`
-+      if (again(mark)) return
-+      opened.push(mark)
-+      front()
-+      openLink(String(request.url ?? '')).catch(told)
++  async function arrived(request) {
++    const first = early()
++    await waited
++    let mark
++    let act
++    if (request?.kind === 'open-file' && request.handle) {
++      const file = await request.handle.getFile()
++      mark = `file ${file.name} ${file.size} ${file.lastModified}`
++      act = () => openFile(file, mark)
++    } else if (request?.kind === 'open-link') {
++      mark = `link ${request.url}`
++      act = () => (opened.push(mark), openLink(String(request.url ?? '')))
++    } else return
++    if (first && opened.includes(mark)) return
++    // The person asked from another app's window, and this window is behind it or minimized.
++    // acdes 0.2.1 does not bring a window forward when it asks (requestActivate), and the table
++    // would appear where nobody looks. A new window does come up in front: the file or link goes
++    // on to one. (Not the request a window was opened for: that window is the new one.)
++    if (!first && !document.hasFocus()) {
++      try {
++        await open('teable', request, { newWindow: true })
++        opened.push(mark)
++        return
++      } catch {}
 +    }
-+  })
++    try { window_.requestActivate() } catch {}
++    await act()
++  }
++  window_.on('request', (request) => { arrived(request).catch(told) })
 +  // For tests (e2e/new-features.ts) and for debugging from acdev eval.
-+  window.__teableDopame = { newTableFromClipboard, copyViewAsMarkdown, copyLink, openLink, openCopiedLink, openFile, rowsOfMarkdown, rowsOfTabs }
++  window.__teableDopame = { newTableFromClipboard, copyViewAsMarkdown, copyLink, openLink, openCopiedLink, rowsOfMarkdown, rowsOfTabs }
 +
 +  // Conditions, all of which must hold, as Teable's filter.
 +  const filterOf = (fields, where) => JSON.stringify({
