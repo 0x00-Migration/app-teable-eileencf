@@ -159,10 +159,11 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 
 **自动验证**：`ACDEV_SESSION=vm TEABLE_TEST_CSV=/home/tester/Documents/people.csv bun e2e/new-features.ts`，对着 `acdev vm` 里开着的 Teable 窗口检查上面四项，共 13 项检查（Markdown 的内容和转义、Markdown 和制表符文本各建一张表并核对单元格、没有表格时的提示、链接的复制和由系统打开、非法链接被拒、打开文件导入一张表、窗口刷新后不重复导入）。
 
-**12-04 实测记录**（`acdev vm`，acdes 0.2.1，屏幕 1280×800；装的是在本机按 CI 的步骤构建出的整包：`scripts/build-in-docker.sh` → `acdev build` → 打包，用 `install.sh` 装进虚拟机，18 秒装完，从启动器第一次打开 17.5 秒到注册页。最后一处改动「等登录的文件存下来」是在这个包上换了页面脚本验的）：
+**12-04 实测记录**（`acdev vm`，acdes 0.2.1，屏幕 1280×800）。分两轮：推送前，在本机按 CI 的步骤构建整包（`scripts/build-in-docker.sh` → `acdev build` → 打包）装进虚拟机验；推送后，按「怎么装」的命令装 CI 发布包 `build-5`（提交 `313781f`）再验一遍。下面没有特别说明的是第一轮的结果。
 
-- 整包测试 `scripts/test-package-in-docker.sh` 通过（`core-api`、`persist`、后端重启后 1 秒应答、整个应用被结束后 13 秒重新应答且数据都在）。
-- 虚拟机里：`e2e/new-features.ts` 13 项全过；`e2e/core-api.ts` 全过（最慢的请求 386 毫秒）；`e2e/realtime-window.ts` 5 项全过（另一个窗口 528–569 毫秒后看到改动）。连跑完这三套后，后端所在的沙箱 855–879 MB，界面窗口的沙箱 276–388 MB，上限都是 1 GiB，都没有被限速，没有进程因内存被系统结束。后端沙箱这个数比发布包 `build-4` 上测的 701–742 MB 高，本机构建的包解开后也更大（3.9 GB，发布包 2.1 GB），两者是否有关没有查清，推送后在 CI 发布包上重测。
+- **发布包 `build-5` 上**：全新安装 77 秒；从启动器第一次打开 17.2 秒到注册页；装进去的页面脚本与验证用的那份校验一致。在注册页（还没有账号）用 Teable 打开 `people.csv`，提示先注册，注册后 6 秒内自动导入。`e2e/new-features.ts` 13 项全过（开着一个窗口时跑了一遍，开着三个窗口时又跑了一遍）；`e2e/core-api.ts` 全过（最慢的请求 257 毫秒）；`e2e/realtime-window.ts` 5 项全过（另一个窗口 501–522 毫秒后看到改动）；「文件」窗口在最前面时用 Teable 打开 `.xls`，新的 Teable 窗口出现在最前面。
+- **内存（`build-5`，连跑完上面这些之后）**：后端所在的沙箱 830–871 MB（峰值 879 MB），其中进程自己占用的 642 MB，其余主要是文件缓存（175 MB，内存紧张时系统会先回收它）；界面窗口的沙箱 277–414 MB。限速线 921 MB、上限 1 GiB，都没有被限速，没有进程因内存被系统结束。再跑三遍 `new-features` 后后端沙箱仍在 830–865 MB，没有继续涨。
+- 整包测试 `scripts/test-package-in-docker.sh` 在本机构建的包上通过（`core-api`、`persist`、后端重启后 1 秒应答、整个应用被结束后 13 秒重新应答且数据都在）；CI 在 `build-5` 上跑的 `scripts/test-package.sh` 也通过。
 - 功能 1：
   - 在「文件」应用里右键 `people.csv` →「打开方式…」，列表里有 Teable，用真实的鼠标点击选它：一个新的 Teable 窗口出现在最前面，导入出一张 4 行的表；随后把所有 Teable 窗口各刷新一次，表仍只有一张。
   - Teable 窗口在最前面时用 `acdev open teable <文件>`：就在这个窗口里导入，不另开窗口。

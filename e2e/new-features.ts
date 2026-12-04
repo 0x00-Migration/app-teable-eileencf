@@ -64,7 +64,9 @@ const source = JSON.parse(run('action', 'teable', 'create_table', JSON.stringify
   records: [{ Name: 'Alice', Score: 90, Note: 'red, team' }, { Name: 'Bob', Score: 75.5, Note: 'says "hi" | waves' }, { Name: 'Carol', Score: 82, Note: 'two\nlines' }],
 })).stdout.toString())
 check('a table to copy from', source.ok === true, source.error?.message)
-const sourceId = await until('the source table shown', () => inWindow(`document.title`).startsWith(sourceName) && shown())
+// With several Teable windows open the action is done by one of them: the script goes on there.
+mine = await until('the source table shown in a window', () => whichWindow(`document.title.startsWith(${JSON.stringify(sourceName)})`))
+const sourceId = shown() as string
 const sourceRows = rowsOf(sourceId)
 
 // 3. Copy View as Markdown
