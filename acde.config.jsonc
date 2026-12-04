@@ -9,12 +9,211 @@
   // icon: a freedesktop icon name (application-x-executable, accessories-calculator …) or an .svg / .png in the project (like "icon.svg"),
   // copied into the package at build time.
   "icon": "application-x-executable",
-  "entry": "index.html",
+  // The window opens / from the backend: Teable's NestJS backend serves its Next.js pages and API
+  // (while Teable starts, the backend answers page loads with a "starting" page; see src/server.ts).
+  "entry": "/",
+  // Several windows (core feature 4: the same table open in two windows, kept in step live). The
+  // window's File › New Window opens one (patches/teable/0002). On Dopame OS each such window has a
+  // sandbox and a backend of its own; all of them reach the one Teable (see src/server.ts).
+  "multiple": true,
+  // Teable's pages are large (Next.js, the grid, ShareDB): more JS heap per window than the default
+  // 256 MB, so big tables don't run a window out of memory.
+  "heapMb": 1024,
+  // A little larger than the system's 800x600, and still inside a 1280x800 screen where the system
+  // puts a second window (40 px right of the first). People widen it for a board with many stacks;
+  // the page remembers the size they chose (images/acde.js).
+  "size": [960, 600],
+  "backend": {
+    "entry": "src/server.ts",
+    // Teable's built tree and the bundled PostgreSQL / Redis (made by scripts/, not in git).
+    "files": ["teable", "vendor"],
+    // One backend for all windows, kept across page navigations: Teable takes ~10 s to start and
+    // its PostgreSQL data directory can only have one server. (The Dopame OS of 2026-12-03 restarts
+    // the backend on every page load all the same, and gives each new window a backend of its own,
+    // so Teable runs in a process of its own that the backends only pass connections to; see
+    // src/server.ts.)
+    "lifetime": "app"
+  },
   // capabilities: the system features the app uses. "fs": true gives the app's private folder and the folders the user
   // picks for it; name public places in fs.roots, and declaring one is what gives the app access to it:
   // "fs": { "roots": ["documents"] }
   // (desktop, documents, downloads, music, pictures, videos).
-  "capabilities": {},
+  // open: the window's File › New Window opens another window of Teable itself
+  // (acde:open with newWindow; patches/teable/0002).
+  "capabilities": { "open": ["teable"] },
+  // actions: what agents (Dopa, the system's assistant) can ask of Teable; the pages answer them
+  // (patches/teable/0002: apps/nextjs-app/public/images/acde.js), as the person signed in in the
+  // window. Tables, fields and bases are named by their names.
+  "actions": [
+    {
+      "name": "list_tables",
+      "description": "List the bases, their tables, and each table's fields and views.",
+      "inputSchema": { "type": "object", "properties": { "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" } } },
+      "annotations": { "readOnly": true }
+    },
+    {
+      "name": "create_table",
+      "description": "Create a table with the given fields (text, longText, number, select with choices, date, checkbox) and, optionally, first records; shows it in the window.",
+      "inputSchema": {
+        "type": "object", "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "description": "The new table's name" },
+          "fields": {
+            "type": "array", "description": "The columns, in order; the first is the record's title",
+            "items": {
+              "type": "object", "required": ["name"],
+              "properties": {
+                "name": { "type": "string" },
+                "type": { "enum": ["text", "longText", "number", "select", "date", "checkbox"], "description": "Default text" },
+                "choices": { "type": "array", "items": { "type": "string" }, "description": "For select: the options" }
+              }
+            }
+          },
+          "records": { "type": "array", "items": { "type": "object" }, "description": "Records as {field name: value}; dates as YYYY-MM-DD" },
+          "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" }
+        }
+      }
+    },
+    {
+      "name": "add_records",
+      "description": "Add records to a table. A link field is set by the linked record's title.",
+      "inputSchema": {
+        "type": "object", "required": ["table", "records"],
+        "properties": {
+          "table": { "type": "string", "description": "The table's name" },
+          "records": { "type": "array", "minItems": 1, "items": { "type": "object" }, "description": "Records as {field name: value}; dates as YYYY-MM-DD" },
+          "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" }
+        }
+      }
+    },
+    {
+      "name": "update_records",
+      "description": "Change fields of the records that match the conditions (at most 100); formulas and rollups follow. A link field is set by the linked record's title.",
+      "inputSchema": {
+        "type": "object", "required": ["table", "where", "set"],
+        "properties": {
+          "table": { "type": "string", "description": "The table's name" },
+          "where": {
+            "type": "array", "minItems": 1, "description": "Conditions, all of which must hold",
+            "items": {
+              "type": "object", "required": ["field"],
+              "properties": {
+                "field": { "type": "string" },
+                "operator": { "enum": ["is", "isNot", "contains", "doesNotContain", "isGreater", "isGreaterEqual", "isLess", "isLessEqual", "isEmpty", "isNotEmpty"], "description": "Default is" },
+                "value": { "description": "What to compare with (not for isEmpty / isNotEmpty)" }
+              }
+            }
+          },
+          "set": { "type": "object", "description": "The new values as {field name: value}; dates as YYYY-MM-DD" },
+          "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" }
+        }
+      }
+    },
+    {
+      "name": "find_records",
+      "description": "Read a table's records, optionally filtered and sorted (formula and rollup values included). A large result is cut short and says so.",
+      "inputSchema": {
+        "type": "object", "required": ["table"],
+        "properties": {
+          "table": { "type": "string", "description": "The table's name" },
+          "where": {
+            "type": "array", "description": "Conditions, all of which must hold",
+            "items": {
+              "type": "object", "required": ["field"],
+              "properties": {
+                "field": { "type": "string" },
+                "operator": { "enum": ["is", "isNot", "contains", "doesNotContain", "isGreater", "isGreaterEqual", "isLess", "isLessEqual", "isEmpty", "isNotEmpty"], "description": "Default is" },
+                "value": { "description": "What to compare with (not for isEmpty / isNotEmpty)" }
+              }
+            }
+          },
+          "sortBy": { "type": "string", "description": "A field's name" },
+          "descending": { "type": "boolean" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "Default 100" },
+          "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" }
+        }
+      },
+      "annotations": { "readOnly": true }
+    },
+    {
+      "name": "add_formula",
+      "description": "Add a formula field to a table; fields are written {Field name}, as in {Qty} * {Price}.",
+      "inputSchema": {
+        "type": "object", "required": ["table", "name", "expression"],
+        "properties": { "table": { "type": "string", "description": "The table's name" }, "name": { "type": "string", "description": "The new field's name" }, "expression": { "type": "string" }, "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" } }
+      }
+    },
+    {
+      "name": "link_tables",
+      "description": "Add a link field to a table, pointing at records of another table (the other table gets the field back).",
+      "inputSchema": {
+        "type": "object", "required": ["table", "to"],
+        "properties": {
+          "table": { "type": "string", "description": "The table's name" },
+          "to": { "type": "string", "description": "The table linked to" },
+          "name": { "type": "string", "description": "The link field's name; default the other table's name" },
+          "many": { "type": "boolean", "description": "A record may link to several records (default: to one)" },
+          "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" }
+        }
+      }
+    },
+    {
+      "name": "add_rollup",
+      "description": "Add a rollup field: a sum (or another function) of a field of the records linked through a link field.",
+      "inputSchema": {
+        "type": "object", "required": ["table", "link", "field"],
+        "properties": {
+          "table": { "type": "string", "description": "The table's name" },
+          "link": { "type": "string", "description": "The link field in this table" },
+          "field": { "type": "string", "description": "The field of the linked table to roll up" },
+          "function": { "enum": ["sum", "average", "max", "min", "countall", "counta", "count"], "description": "Default sum" },
+          "name": { "type": "string", "description": "The new field's name" },
+          "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" }
+        }
+      }
+    },
+    {
+      "name": "import_csv",
+      "description": "Import CSV text (first line: the column names) as a new table; shows it in the window.",
+      "inputSchema": {
+        "type": "object", "required": ["csv"],
+        "properties": { "csv": { "type": "string" }, "name": { "type": "string", "description": "The new table's name" }, "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" } }
+      },
+      "longRunning": true
+    },
+    {
+      "name": "add_kanban",
+      "description": "Add a kanban view to a table, its cards stacked by a select field (a text field is turned into a select); shows it in the window.",
+      "inputSchema": {
+        "type": "object", "required": ["table", "groupBy"],
+        "properties": { "table": { "type": "string", "description": "The table's name" }, "groupBy": { "type": "string", "description": "The field to stack by" }, "name": { "type": "string", "description": "The view's name" }, "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" } }
+      }
+    },
+    {
+      "name": "open_window",
+      "description": "Open another Teable window, on a table (and view) when one is named. Windows show the same data live: a change made in one appears in the others without a reload.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "table": { "type": "string", "description": "The table to show; leave out for the page this window shows" }, "view": { "type": "string", "description": "A view of that table, by name" }, "base": { "type": "string", "description": "The base's name; leave out for the base open in the window (or the only one)" } }
+      }
+    },
+    {
+      "name": "sign_up",
+      "description": "Make a Teable account on this computer and sign this window in as it (no mail is sent; the first account is the administrator).",
+      "inputSchema": {
+        "type": "object", "required": ["email", "password"],
+        "properties": { "email": { "type": "string" }, "password": { "type": "string", "description": "At least 8 characters, with a letter and a digit" } }
+      }
+    },
+    {
+      "name": "sign_in",
+      "description": "Sign this window in to Teable with an account made before.",
+      "inputSchema": {
+        "type": "object", "required": ["email", "password"],
+        "properties": { "email": { "type": "string" }, "password": { "type": "string" } }
+      }
+    }
+  ],
   // optional: capabilities the app can run without; they are not imported statically but taken with
   // await import('acde:<name>'), which rejects where the platform lacks them.
   "optional": [],

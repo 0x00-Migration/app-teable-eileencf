@@ -1,4 +1,8 @@
-name: Check and build
+name: Check, build, test and release
+
+# Every push builds the whole package (Teable, PostgreSQL, Redis), installs nothing, runs it the
+# way Dopame OS does and checks the core features and that data survives a restart. A push to
+# main also publishes the tested package as a release, which install.sh downloads.
 
 on:
   push:
@@ -19,13 +23,18 @@ env:
   ACDEV_DIST: https://dl.0x00.community/agentcomputer/acdev
 
 jobs:
-  check:
+  package:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 120
     steps:
+      - name: Free disk space (Teable's build needs about 15 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: true
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: Install acdev
         run: |
@@ -48,11 +57,46 @@ jobs:
           echo "$root/bin" >> "$GITHUB_PATH"
       - run: acdev --version
       - run: bun install --frozen-lockfile
+      # In Teable's own build image (node:24 bookworm), as on a Mac: see the script.
+      - name: Build Teable, PostgreSQL and Redis for linux-x64
+        run: scripts/build-in-docker.sh
       - run: acdev check --platform linux
       - run: acdev build
+      - name: Test the package (core features; data kept across a stop and start)
+        run: scripts/test-package.sh .acde
+      # A tarball, not the directory: an artifact zip would follow the symlinks and drop the
+      # executable bits.
+      - name: Pack
+        run: |
+          tar -C .acde -czf teable-linux-x64.tar.gz .
+          sha256sum teable-linux-x64.tar.gz > teable-linux-x64.tar.gz.sha256
+          ls -lh teable-linux-x64.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: package-${{ github.sha }}
-          path: .acde/
-          include-hidden-files: true
-          retention-days: 30
+          name: teable-linux-x64
+          path: |
+            teable-linux-x64.tar.gz
+            teable-linux-x64.tar.gz.sha256
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    needs: package
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: teable-linux-x64
+      - name: Publish as the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          gh release create "$TAG" teable-linux-x64.tar.gz teable-linux-x64.tar.gz.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Teable for Dopame OS ($TAG)" \
+            --notes "Built and tested by CI from ${GITHUB_SHA::7}. Install: curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh"

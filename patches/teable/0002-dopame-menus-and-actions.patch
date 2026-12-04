@@ -1,0 +1,428 @@
+diff --git a/apps/nextjs-app/public/images/acde.js b/apps/nextjs-app/public/images/acde.js
+new file mode 100644
+--- /dev/null
++++ b/apps/nextjs-app/public/images/acde.js
+@@ -0,0 +1,408 @@
++// Teable on Dopame OS: the window's menus, and the actions agents can ask of the app
++// (acde.config.jsonc "actions"). Loaded by every page; does nothing in a browser.
++(async () => {
++  let window_, open, actions
++  try {
++    ;[{ window: window_ }, { open }] = await Promise.all([import('acde:window'), import('acde:open')])
++  } catch {
++    return
++  }
++  const zh = /^zh/i.test(document.documentElement.lang || navigator.language || '')
++  window_.setMenus([{
++    id: 'file', label: zh ? '文件' : 'File', items: [
++      { id: 'new-window', label: zh ? '新窗口' : 'New Window', shortcut: 'ctrl+n', onSelect: () => open('teable', null, { newWindow: true }) },
++      { type: 'separator' },
++      { id: 'close', label: zh ? '关闭窗口' : 'Close Window', shortcut: 'ctrl+w', onSelect: () => window_.close() },
++    ],
++  }])
++
++  // Narrow windows: Teable's space page asks for 288 px of sidebar and 760 px of content
++  // (1048 px) and cuts off what does not fit. Below that the content may shrink, and the
++  // list of collaborators beside the projects (also under Settings) gives its room to the projects.
++  try {
++    const style = document.createElement('style')
++    style.textContent = '@media (max-width: 1047px) {'
++      + ' .sm\\:min-w-\\[760px\\] { min-width: 0 !important }'
++      + ' .sm\\:min-w-\\[760px\\] .min-w-\\[200px\\].sm\\:flex { display: none !important } }'
++    document.head.append(style)
++  } catch {}
++
++  // The window's size is kept across page loads: acdes 0.2.1 gives a window its default size
++  // (800x600) again on every full page load (signing in, a reload). One size for all windows:
++  // the one the person chose last, or acde.config.jsonc's "size" until they choose one.
++  try {
++    const key = 'teable.acde.window-size'
++    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') ?? [960, 600]
++    // Asked for a few times: right after the load the window does not take a size yet.
++    const restore = () => {
++      if (Array.isArray(saved) && (saved[0] !== innerWidth || saved[1] !== innerHeight)) {
++        window_.setBounds({ width: saved[0], height: saved[1] })
++      }
++    }
++    for (const delay of [0, 300, 1000]) setTimeout(restore, delay)
++    let state = 'normal'
++    window_.on('state', (event) => { state = event.state })
++    const loaded = Date.now()
++    window_.on('bounds', (bounds) => {
++      // Not the sizes the system gives: the default at load, a filled or full-screen window.
++      if (state !== 'normal' || Date.now() - loaded < 2000 || !(bounds.width > 0 && bounds.height > 0)) return
++      localStorage.setItem(key, JSON.stringify([bounds.width, bounds.height]))
++    })
++  } catch {}
++
++  // A window opened by the open_window action shows the page it was opened for.
++  const nextPage = 'teable.acde.next-window'
++  try {
++    const asked = JSON.parse(localStorage.getItem(nextPage) ?? 'null')
++    if (asked) {
++      localStorage.removeItem(nextPage)
++      if (Date.now() - asked.at < 20000 && asked.url !== location.pathname) {
++        for (let i = 0; i < 50 && !window.next?.router; i++) await new Promise((resolve) => setTimeout(resolve, 100))
++        try { window.next.router.push(asked.url) } catch { location.href = asked.url }
++      }
++    }
++  } catch {}
++
++  try {
++    ;({ actions } = await import('acde:actions'))
++  } catch {
++    return
++  }
++
++  // An action's failure: a code the agent can act on and a sentence for the person.
++  const fail = (code, message) => Object.assign(new Error(message), { code })
++
++  // The arguments each action must get, and of what kind: the runtime does not check them against
++  // the manifest's inputSchema.
++  const kinds = {
++    string: (value) => typeof value === 'string' && value.trim() !== '',
++    array: (value) => Array.isArray(value),
++    records: (value) => Array.isArray(value) && value.every((item) => item && typeof item === 'object' && !Array.isArray(item)),
++    object: (value) => !!value && typeof value === 'object' && !Array.isArray(value),
++  }
++  const needs = {
++    list_tables: { base: 'string?' },
++    create_table: { name: 'string', fields: 'records?', records: 'records?', base: 'string?' },
++    add_records: { table: 'string', records: 'records', base: 'string?' },
++    update_records: { table: 'string', where: 'records', set: 'object', base: 'string?' },
++    find_records: { table: 'string', where: 'records?', sortBy: 'string?', base: 'string?' },
++    add_formula: { table: 'string', name: 'string', expression: 'string', base: 'string?' },
++    link_tables: { table: 'string', to: 'string', name: 'string?', base: 'string?' },
++    add_rollup: { table: 'string', link: 'string', field: 'string', name: 'string?', base: 'string?' },
++    import_csv: { csv: 'string', name: 'string?', base: 'string?' },
++    add_kanban: { table: 'string', groupBy: 'string', name: 'string?', base: 'string?' },
++    open_window: { table: 'string?', view: 'string?', base: 'string?' },
++    sign_up: { email: 'string', password: 'string' },
++    sign_in: { email: 'string', password: 'string' },
++  }
++  function checked(action, args) {
++    if (!kinds.object(args)) throw fail('bad_arguments', 'The arguments must be an object.')
++    const wrong = []
++    for (const [key, kind] of Object.entries(needs[action] ?? {})) {
++      const optional = kind.endsWith('?')
++      const name = optional ? kind.slice(0, -1) : kind
++      if (args[key] === undefined || args[key] === null) { if (!optional) wrong.push(`"${key}" is missing`) }
++      else if (!kinds[name](args[key])) wrong.push(`"${key}" must be ${{ string: 'a non-empty string', array: 'an array', records: 'an array of objects', object: 'an object' }[name]}`)
++    }
++    if (wrong.length) throw fail('bad_arguments', `${wrong.join('; ')}.`)
++    return args
++  }
++
++  // A result has to stay small (the desktop turns down results over 64 KiB): records are dropped
++  // from the end until it fits, and the result says so.
++  function fitted(output) {
++    const size = () => new TextEncoder().encode(JSON.stringify(output)).length
++    if (size() <= 48000) return output
++    if (Array.isArray(output.records)) {
++      const all = output.records.length
++      while (output.records.length > 1 && size() > 48000) output.records.length = Math.ceil(output.records.length / 2)
++      return { ...output, truncated: true, returned: output.records.length, note: `Only the first ${output.records.length} of ${all} records fit in a result: narrow it with where or limit.` }
++    }
++    if (Array.isArray(output.bases)) {
++      return { bases: output.bases.map((base) => ({ name: base.name, tables: base.tables.map((table) => table.name) })), truncated: true, note: 'Too many tables to list their fields: ask for one base.' }
++    }
++    return output
++  }
++
++  // Teable's own API, as the signed-in person of this window.
++  async function api(method, path, body, type = 'application/json') {
++    const response = await fetch(`/api${path}`, {
++      method,
++      headers: body === undefined ? {} : { 'content-type': type },
++      body: body === undefined ? undefined : type === 'application/json' ? JSON.stringify(body) : body,
++    })
++    const text = await response.text()
++    if (response.status === 401) throw fail('not_signed_in', 'Nobody is signed in to Teable: sign in in its window first.')
++    if (!response.ok) {
++      let message = text.slice(0, 300)
++      try { message = JSON.parse(text).message ?? message } catch {}
++      throw fail(`teable_${response.status}`, String(message))
++    }
++    return text ? JSON.parse(text) : undefined
++  }
++
++  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase()
++  const names = (list) => list.map((item) => item.name).join(', ') || 'none'
++
++  // The base to work in: the one named, else the one open in this window, else the only one;
++  // with none at all (a new account), a first base is made.
++  async function baseOf(name) {
++    const bases = await api('GET', '/base/access/all')
++    if (name) {
++      const found = bases.find((base) => same(base.name, name) || base.id === name)
++      if (!found) throw fail('no_such_base', `No base named "${name}". Bases: ${names(bases)}.`)
++      return found
++    }
++    const open_ = location.pathname.match(/^\/base\/([^/]+)/)?.[1]
++    const current = bases.find((base) => base.id === open_)
++    if (current) return current
++    if (bases.length === 1) return bases[0]
++    if (bases.length > 1) throw fail('which_base', `Say which base. Bases: ${names(bases)}.`)
++    const spaces = await api('GET', '/space')
++    const space = spaces[0] ?? (await api('POST', '/space', { name: 'My space' }))
++    return api('POST', '/base', { spaceId: space.id, name: 'My base' })
++  }
++
++  // A table by name (or id), in the base named, else in the base open here, else in any base.
++  async function tableOf(name, baseName) {
++    if (!name) throw fail('which_table', 'Say which table.')
++    const all = await api('GET', '/base/access/all')
++    const open_ = location.pathname.match(/^\/base\/([^/]+)/)?.[1]
++    const bases = baseName ? [await baseOf(baseName)] : [...all].sort((a, b) => (b.id === open_) - (a.id === open_))
++    const seen = []
++    for (const base of bases) {
++      const tables = await api('GET', `/base/${base.id}/table`)
++      const found = tables.find((table) => same(table.name, name) || table.id === name)
++      if (found) return { ...found, baseId: base.id }
++      seen.push(...tables)
++    }
++    throw fail('no_such_table', `No table named "${name}". Tables: ${names(seen)}.`)
++  }
++
++  const fieldsOf = (table) => api('GET', `/table/${table.id}/field`)
++  function fieldIn(fields, name) {
++    const found = fields.find((field) => same(field.name, name) || field.id === name)
++    if (!found) throw fail('no_such_field', `No field named "${name}". Fields: ${names(fields)}.`)
++    return found
++  }
++
++  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
++  // The field kinds an agent names, as Teable's field definitions.
++  function fieldDefinition({ name, type = 'text', choices }) {
++    if (!name) throw fail('bad_field', 'Every field needs a name.')
++    switch (type) {
++      case 'text': return { name, type: 'singleLineText' }
++      case 'longText': return { name, type: 'longText' }
++      case 'number': return { name, type: 'number' }
++      case 'checkbox': return { name, type: 'checkbox' }
++      case 'date': return { name, type: 'date', options: { formatting: { date: 'YYYY-MM-DD', time: 'None', timeZone } } }
++      case 'select': return { name, type: 'singleSelect', options: { choices: (choices ?? []).map((choice) => ({ name: String(choice) })) } }
++      default: throw fail('bad_field', `Field "${name}": type ${type} is not one of text, longText, number, select, date, checkbox.`)
++    }
++  }
++
++  // Shows a table (and view) in this window without reloading the page.
++  function show(table, viewId) {
++    const url = `/base/${table.baseId}/table/${table.id}${viewId ? `/${viewId}` : ''}`
++    try { window.next.router.push(url) } catch { location.href = url }
++    return url
++  }
++
++  const plain = (records) => records.map((record) => ({ id: record.id, ...record.fields }))
++
++  // Conditions, all of which must hold, as Teable's filter.
++  const filterOf = (fields, where) => JSON.stringify({
++    conjunction: 'and',
++    filterSet: where.map(({ field, operator = 'is', value = null }) => ({ fieldId: fieldIn(fields, field).id, operator, value })),
++  })
++
++  // Signing up or in: the page is loaded again as that person once the answer is on its way.
++  async function enter(path, { email, password }) {
++    const response = await fetch(`/api/auth/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) })
++    const text = await response.text()
++    if (!response.ok) {
++      let message = text.slice(0, 300)
++      try { message = JSON.parse(text).message ?? message } catch {}
++      throw fail(path === 'signup' ? 'cannot_sign_up' : 'cannot_sign_in', String(message))
++    }
++    const user = JSON.parse(text)
++    setTimeout(() => { location.href = '/space' }, 400)
++    return { signedIn: user.email, name: user.name, admin: !!user.isAdmin, shown: '/space' }
++  }
++
++  const handlers = {
++    async list_tables({ base }) {
++      const bases = base ? [await baseOf(base)] : await api('GET', '/base/access/all')
++      return {
++        bases: await Promise.all(bases.map(async (item) => ({
++          name: item.name,
++          tables: await Promise.all((await api('GET', `/base/${item.id}/table`)).map(async (table) => ({
++            name: table.name,
++            fields: (await fieldsOf(table)).map((field) => ({ name: field.name, type: field.type })),
++            views: (await api('GET', `/table/${table.id}/view`)).map((view) => ({ name: view.name, type: view.type })),
++          }))),
++        }))),
++      }
++    },
++
++    async create_table({ name, fields, records, base }) {
++      if (!name) throw fail('bad_table', 'The table needs a name.')
++      const home = await baseOf(base)
++      const table = await api('POST', `/base/${home.id}/table/`, {
++        name,
++        fields: (fields?.length ? fields : [{ name: 'Name', type: 'text' }]).map(fieldDefinition),
++        records: [],
++      })
++      let added = 0
++      if (records?.length) {
++        added = (await api('POST', `/table/${table.id}/record`, {
++          fieldKeyType: 'name', typecast: true, records: records.map((fields_) => ({ fields: fields_ })),
++        })).records.length
++      }
++      return { table: table.name, base: home.name, fields: table.fields.map((field) => field.name), records: added, shown: show({ ...table, baseId: home.id }) }
++    },
++
++    async add_records({ table, records, base }) {
++      if (!records?.length) throw fail('no_records', 'Give at least one record.')
++      const target = await tableOf(table, base)
++      const fields = await fieldsOf(target)
++      for (const record of records) for (const key of Object.keys(record)) fieldIn(fields, key)
++      const made = await api('POST', `/table/${target.id}/record`, {
++        fieldKeyType: 'name', typecast: true,
++        records: records.map((record) => ({ fields: Object.fromEntries(Object.entries(record).map(([key, value]) => [fieldIn(fields, key).name, value])) })),
++      })
++      return { table: target.name, added: made.records.length, records: plain(made.records) }
++    },
++
++    async update_records({ table, where, set, base }) {
++      if (!where.length) throw fail('bad_arguments', 'Say which records with "where": at least one condition.')
++      if (!Object.keys(set).length) throw fail('bad_arguments', 'Say what to change with "set": at least one field.')
++      const target = await tableOf(table, base)
++      const fields = await fieldsOf(target)
++      const values = Object.fromEntries(Object.entries(set).map(([key, value]) => [fieldIn(fields, key).name, value]))
++      const query = new URLSearchParams({ fieldKeyType: 'name', take: '101', filter: filterOf(fields, where) })
++      const found = (await api('GET', `/table/${target.id}/record?${query}`)).records
++      if (found.length > 100) throw fail('too_many', 'More than 100 records match: narrow "where".')
++      for (const record of found) {
++        await api('PATCH', `/table/${target.id}/record/${record.id}`, { fieldKeyType: 'name', typecast: true, record: { fields: values } })
++      }
++      // Read again: formulas and rollups have followed.
++      const after = found.length ? (await api('GET', `/table/${target.id}/record?${query}`)).records : []
++      const byId = new Map(after.map((record) => [record.id, record]))
++      const now = await Promise.all(found.map(async (record) => byId.get(record.id) ?? (await api('GET', `/table/${target.id}/record/${record.id}?fieldKeyType=name`))))
++      return { table: target.name, updated: found.length, records: plain(now) }
++    },
++
++    async find_records({ table, where, sortBy, descending, limit, base }) {
++      const target = await tableOf(table, base)
++      const fields = await fieldsOf(target)
++      const query = new URLSearchParams({ fieldKeyType: 'name', take: String(Math.min(Math.max(Number(limit) || 100, 1), 1000)) })
++      if (where?.length) query.set('filter', filterOf(fields, where))
++      if (sortBy) query.set('orderBy', JSON.stringify([{ fieldId: fieldIn(fields, sortBy).id, order: descending ? 'desc' : 'asc' }]))
++      const found = (await api('GET', `/table/${target.id}/record?${query}`)).records
++      return { table: target.name, count: found.length, records: plain(found) }
++    },
++
++    async add_formula({ table, name, expression, base }) {
++      if (!name || !expression) throw fail('bad_formula', 'The formula needs a name and an expression.')
++      const target = await tableOf(table, base)
++      const fields = await fieldsOf(target)
++      // {Field name} in the expression becomes Teable's {field id}.
++      const byId = expression.replace(/\{([^{}]+)\}/g, (_, key) => `{${fieldIn(fields, key).id}}`)
++      const field = await api('POST', `/table/${target.id}/field`, { type: 'formula', name, options: { expression: byId } })
++      const sample = (await api('GET', `/table/${target.id}/record?fieldKeyType=name&take=5`)).records
++      return { table: target.name, field: field.name, sample: sample.map((record) => record.fields[field.name] ?? null) }
++    },
++
++    async link_tables({ table, to, name, many, base }) {
++      const from = await tableOf(table, base)
++      const other = await tableOf(to, base)
++      const field = await api('POST', `/table/${from.id}/field`, {
++        type: 'link', name: name || other.name,
++        options: { relationship: many ? 'manyMany' : 'manyOne', foreignTableId: other.id },
++      })
++      const back = (await fieldsOf(other)).find((item) => item.id === field.options.symmetricFieldId)
++      return { table: from.name, field: field.name, to: other.name, backField: back?.name ?? null }
++    },
++
++    async add_rollup({ table, name, link, field, function: function_ = 'sum', base }) {
++      const target = await tableOf(table, base)
++      const linkField = fieldIn(await fieldsOf(target), link)
++      if (linkField.type !== 'link') throw fail('not_a_link', `"${linkField.name}" is not a link field.`)
++      const foreign = { id: linkField.options.foreignTableId }
++      const looked = fieldIn(await fieldsOf(foreign), field)
++      const made = await api('POST', `/table/${target.id}/field`, {
++        type: 'rollup', name: name || `${function_} of ${looked.name}`,
++        options: { expression: `${function_}({values})` },
++        lookupOptions: { foreignTableId: foreign.id, linkFieldId: linkField.id, lookupFieldId: looked.id },
++      })
++      return { table: target.name, field: made.name }
++    },
++
++    async import_csv({ csv, name, base }, call) {
++      if (!csv?.trim()) throw fail('no_csv', 'Give the CSV text, its first line the column names.')
++      const home = await baseOf(base)
++      const bytes = new TextEncoder().encode(csv)
++      const file = `${(name || 'Imported').replace(/[^\w.-]+/g, '_')}.csv`
++      const signature = await api('POST', '/attachments/signature', { contentType: 'text/csv', contentLength: bytes.length, type: 5 })
++      await api(signature.uploadMethod ?? 'PUT', signature.url.replace(/^.*?\/api/, ''), bytes, 'text/csv')
++      const uploaded = await api('POST', `/attachments/notify/${signature.token}?filename=${encodeURIComponent(file)}`)
++      const analyzed = await api('GET', `/import/analyze?attachmentUrl=${encodeURIComponent(uploaded.presignedUrl)}&fileType=csv`)
++      const worksheets = Object.fromEntries(Object.entries(analyzed.worksheets).map(([key, sheet]) => [key, {
++        name: name || sheet.name, useFirstRowAsHeader: true, importData: true,
++        columns: sheet.columns.map((column, index) => ({ ...column, sourceColumnIndex: index })),
++      }]))
++      const imported = await api('POST', `/import/${home.id}`, { worksheets, attachmentUrl: uploaded.presignedUrl, fileType: 'csv', tz: timeZone })
++      const table = Array.isArray(imported) ? imported[0] : imported
++      // The rows arrive in the background: wait for them (the header is not a row).
++      const expected = csv.trim().split(/\r?\n/).length - 1
++      let rows = 0
++      for (let i = 0; i < 60 && rows < expected && !call.signal.aborted; i++) {
++        await new Promise((resolve) => setTimeout(resolve, 500))
++        rows = (await api('GET', `/table/${table.id}/record?fieldKeyType=name&take=1000`)).records.length
++      }
++      return { table: table.name, base: home.name, fields: (await fieldsOf(table)).map((field) => field.name), rows, shown: show({ ...table, baseId: home.id }) }
++    },
++
++    async add_kanban({ table, groupBy, name, base }) {
++      const target = await tableOf(table, base)
++      let field = fieldIn(await fieldsOf(target), groupBy)
++      // A kanban stacks by a single select: a text column (as after a CSV import) is converted.
++      if (field.type !== 'singleSelect') {
++        if (field.type !== 'singleLineText') throw fail('cannot_group', `"${field.name}" is a ${field.type} field: group by a select or a text field.`)
++        field = await api('PUT', `/table/${target.id}/field/${field.id}/convert`, { type: 'singleSelect', name: field.name })
++      }
++      const view = await api('POST', `/table/${target.id}/view`, { type: 'kanban', name: name || `By ${field.name}`, options: { stackFieldId: field.id } })
++      return { table: target.name, view: view.name, stacks: (field.options?.choices ?? []).map((choice) => choice.name), shown: show(target, view.id) }
++    },
++
++    async open_window({ table, view, base }) {
++      let url = /^\/base\//.test(location.pathname) ? location.pathname : '/space'
++      if (table) {
++        const target = await tableOf(table, base)
++        const views = view ? await api('GET', `/table/${target.id}/view`) : []
++        const shown = view ? views.find((item) => same(item.name, view) || item.id === view) : undefined
++        if (view && !shown) throw fail('no_such_view', `No view named "${view}". Views: ${names(views)}.`)
++        url = `/base/${target.baseId}/table/${target.id}${shown ? `/${shown.id}` : ''}`
++      } else {
++        await api('GET', '/auth/user')
++      }
++      localStorage.setItem(nextPage, JSON.stringify({ url, at: Date.now() }))
++      await open('teable', null, { newWindow: true })
++      return { opened: true, shows: url, note: 'Both windows show the same data: a change made in one appears in the other without a reload.' }
++    },
++
++    sign_up: (args) => enter('signup', args),
++    sign_in: (args) => enter('signin', args),
++  }
++
++  for (const [name, handler] of Object.entries(handlers)) {
++    actions.handle(name, async (args, call) => {
++      try {
++        return { ok: true, output: fitted(await handler(checked(name, args ?? {}), call)) }
++      } catch (error) {
++        return { error: { code: error.code ?? 'failed', message: String(error.message ?? error) } }
++      }
++    })
++  }
++})()
+diff --git a/apps/nextjs-app/src/pages/_document.tsx b/apps/nextjs-app/src/pages/_document.tsx
+index f3d5548..8f30d72 100644
+--- a/apps/nextjs-app/src/pages/_document.tsx
++++ b/apps/nextjs-app/src/pages/_document.tsx
+@@ -71,6 +71,10 @@ class MyDocument extends Document<Props> {
+           <link rel="mask-icon" href="/images/favicon/safari-pinned-tab.svg" color="#5bbad5" />
+           <meta name="msapplication-TileColor" content="#da532c" />
+           <meta name="msapplication-config" content="/images/favicon/browserconfig.xml" />
++          {/* Dopame OS: menus and agent actions (public/images/acde.js); nothing in a browser. Under */}
++          {/* images/: the paths the backend hands to Next.js are listed (next.controller.ts). */}
++          {/* eslint-disable-next-line @next/next/no-sync-scripts */}
++          <script src="/images/acde.js" defer />
+         </Head>
+         <body>
+           <Main />

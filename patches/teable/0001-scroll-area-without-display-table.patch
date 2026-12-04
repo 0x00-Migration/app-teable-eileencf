@@ -1,0 +1,15 @@
+diff --git a/apps/nextjs-app/src/styles/global.css b/apps/nextjs-app/src/styles/global.css
+index 6ce39ee..30e7ad4 100644
+--- a/apps/nextjs-app/src/styles/global.css
++++ b/apps/nextjs-app/src/styles/global.css
+@@ -404,3 +404,10 @@ html[data-theme-transition]::view-transition-new(root) {
+     transform: translateX(calc(100% - 100cqw));
+   }
+ }
++
++/* Dopame OS: the acde engine lays out the children of a `display: table` box with no height, so
++   Radix ScrollArea's content wrapper (inline `display: table`) hid whole pages. A block wrapper with
++   the same min-width: 100% scrolls the same way. */
++[data-radix-scroll-area-viewport] > div {
++  display: block !important;
++}
