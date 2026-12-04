@@ -220,7 +220,16 @@
   // services: desktop services the app uses (import 'acde:<name>'); not the name of a system module.
   "services": [],
   // requests: the private requests the app accepts (another app calls open('my-app', { kind: '<name>' }));
-  // schemes: the URL schemes whose links it opens (lower case, without the colon).
   "requests": [],
-  "schemes": []
+  // Files Teable opens (README "新功能" 1): a CSV, TSV or Excel file opened with Teable from the
+  // file manager, or handed over by another app, becomes a new table (images/acde.js).
+  "mimeTypes": [
+    "text/csv",
+    "text/tab-separated-values",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel"
+  ],
+  // Links Teable opens (README "新功能" 4): teable://open/base/<base>/table/<table>/<view> shows that
+  // table. Table › Copy Link to This Table puts such a link on the clipboard.
+  "schemes": ["teable"]
 }

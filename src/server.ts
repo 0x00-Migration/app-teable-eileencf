@@ -624,22 +624,33 @@ for (const delay of [0, 300, 1000]) setTimeout(() => { try { win.setBounds({ wid
 let asked = 0      // when a Teable window was asked for
 let shown = false  // a Teable window's front has been seen since
 let windows = 0
-const openTeable = async () => {
+// A file or a link Teable was started for (acde.config.jsonc "mimeTypes" and "schemes") comes to
+// this window, the app's first: it is handed on to the Teable window, which acts on it
+// (images/acde.js). One that comes later, while this window stays behind, gets a window too.
+let pending = null
+const openTeable = async (request = pending) => {
+  pending = null
   asked = Date.now()
   shown = false
   try {
-    await open('teable', null, { newWindow: true })
+    await open('teable', request ?? null, { newWindow: true })
   } catch {
     await oneWindow()
   }
 }
+try {
+  win.on('request', (request) => {
+    if (asked) void openTeable(request)
+    else pending = request
+  })
+} catch {}
 // Out of sight: minimized (hide() leaves the window's outline on screen on acdes 0.2.1).
 let tucked = false
 const tuck = async () => {
   tucked = true
   try { await win.minimize() } catch { try { win.hide() } catch {} }
 }
-document.querySelector('button').onclick = openTeable
+document.querySelector('button').onclick = () => openTeable()
 // Brought back by the person (picked in the dock or the launcher: the system then shows this
 // window): with no Teable window left they want Teable; otherwise there is nothing to see here.
 win.on('activate', async () => {

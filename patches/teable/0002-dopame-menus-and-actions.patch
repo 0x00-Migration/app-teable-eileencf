@@ -2,9 +2,11 @@ diff --git a/apps/nextjs-app/public/images/acde.js b/apps/nextjs-app/public/imag
 new file mode 100644
 --- /dev/null
 +++ b/apps/nextjs-app/public/images/acde.js
-@@ -0,0 +1,408 @@
-+// Teable on Dopame OS: the window's menus, and the actions agents can ask of the app
-+// (acde.config.jsonc "actions"). Loaded by every page; does nothing in a browser.
+@@ -0,0 +1,641 @@
++// Teable on Dopame OS: the window's menus, the actions agents can ask of the app
++// (acde.config.jsonc "actions"), and what the Dopame OS version adds to Teable: files and links
++// opened with Teable, a table made from the clipboard, a view copied as Markdown.
++// Loaded by every page; does nothing in a browser.
 +(async () => {
 +  let window_, open, actions
 +  try {
@@ -18,6 +20,14 @@ new file mode 100644
 +      { id: 'new-window', label: zh ? '新窗口' : 'New Window', shortcut: 'ctrl+n', onSelect: () => open('teable', null, { newWindow: true }) },
 +      { type: 'separator' },
 +      { id: 'close', label: zh ? '关闭窗口' : 'Close Window', shortcut: 'ctrl+w', onSelect: () => window_.close() },
++    ],
++  }, {
++    id: 'table', label: zh ? '表格' : 'Table', items: [
++      { id: 'from-clipboard', label: zh ? '从剪贴板新建表' : 'New Table from Clipboard', shortcut: 'ctrl+shift+v', onSelect: () => newTableFromClipboard() },
++      { type: 'separator' },
++      { id: 'copy-markdown', label: zh ? '把当前视图复制为 Markdown' : 'Copy View as Markdown', shortcut: 'ctrl+shift+c', onSelect: () => copyViewAsMarkdown() },
++      { id: 'copy-link', label: zh ? '复制这张表的链接' : 'Copy Link to This Table', shortcut: 'ctrl+shift+l', onSelect: () => copyLink() },
++      { id: 'open-link', label: zh ? '打开剪贴板里的表链接' : 'Open Link from Clipboard', shortcut: 'ctrl+shift+o', onSelect: () => openCopiedLink() },
 +    ],
 +  }])
 +
@@ -68,11 +78,10 @@ new file mode 100644
 +    }
 +  } catch {}
 +
++  // Not there on a Dopame OS without agent actions: the menus, files and links work all the same.
 +  try {
 +    ;({ actions } = await import('acde:actions'))
-+  } catch {
-+    return
-+  }
++  } catch {}
 +
 +  // An action's failure: a code the agent can act on and a sentence for the person.
 +  const fail = (code, message) => Object.assign(new Error(message), { code })
@@ -215,6 +224,246 @@ new file mode 100644
 +
 +  const plain = (records) => records.map((record) => ({ id: record.id, ...record.fields }))
 +
++  // ----- What the Dopame OS version adds to Teable (README "新功能") -----
++
++  // A line over the page for a few seconds: what a menu command or an opened file did.
++  let noticeTimer
++  function notice(text, ms = 6000) {
++    let box = document.getElementById('acde-notice')
++    if (!box) {
++      box = document.createElement('div')
++      box.id = 'acde-notice'
++      box.setAttribute('role', 'status')
++      box.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;max-width:80vw;'
++        + 'padding:10px 16px;border-radius:8px;background:#111827;color:#fff;font:14px/1.4 system-ui,sans-serif;'
++        + 'box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none'
++      document.body.append(box)
++    }
++    box.textContent = text
++    box.style.display = 'block'
++    clearTimeout(noticeTimer)
++    if (ms) noticeTimer = setTimeout(() => { box.style.display = 'none' }, ms)
++  }
++  // A failure, said to the person.
++  const told = (error) => notice({
++    not_signed_in: zh ? '请先登录 Teable，再试一次。' : 'Sign in to Teable first, then try again.',
++    which_base: zh ? '有多个数据库：先打开要放进去的那个数据库，再试一次。' : 'There are several bases: open the one the table should go to, then try again.',
++  }[error?.code] ?? String(error?.message ?? error), 9000)
++
++  // A CSV or Excel file becomes a new table, through Teable's own import (upload, analyze, import).
++  // CSV: one table, named `name`; Excel: a table a sheet, named after the sheets. `long`: the
++  // columns (their indexes) to make long text, whose cells keep their line breaks.
++  async function importFile({ bytes, file, fileType = 'csv', contentType = 'text/csv', name, base, signal, expected, long }) {
++    const home = await baseOf(base)
++    const signature = await api('POST', '/attachments/signature', { contentType, contentLength: bytes.length, type: 5 })
++    await api(signature.uploadMethod ?? 'PUT', signature.url.replace(/^.*?\/api/, ''), bytes, contentType)
++    const uploaded = await api('POST', `/attachments/notify/${signature.token}?filename=${encodeURIComponent(file)}`)
++    const analyzed = await api('GET', `/import/analyze?attachmentUrl=${encodeURIComponent(uploaded.presignedUrl)}&fileType=${fileType}`)
++    const worksheets = Object.fromEntries(Object.entries(analyzed.worksheets).map(([key, sheet]) => [key, {
++      name: name || sheet.name, useFirstRowAsHeader: true, importData: true,
++      columns: sheet.columns.map((column, index) => ({ ...column, ...(long?.includes(index) ? { type: 'longText' } : {}), sourceColumnIndex: index })),
++    }]))
++    const imported = await api('POST', `/import/${home.id}`, { worksheets, attachmentUrl: uploaded.presignedUrl, fileType, tz: timeZone })
++    const tables = Array.isArray(imported) ? imported : [imported]
++    const table = tables[0]
++    // The rows arrive in the background (the header is not a row): wait for the number expected,
++    // or, when it is not known, until the number stops growing.
++    let rows = 0
++    for (let i = 0, still = 0; i < 60 && !signal?.aborted; i++) {
++      await new Promise((resolve) => setTimeout(resolve, 500))
++      const now = (await api('GET', `/table/${table.id}/record?fieldKeyType=name&take=1000`)).records.length
++      still = now === rows ? still + 1 : 0
++      rows = now
++      if (expected !== undefined ? rows >= expected : still >= (rows ? 2 : 6)) break
++    }
++    return { home, table, tables, rows }
++  }
++
++  // The records in CSV text: its lines less the header (a line break inside quotes ends none).
++  function recordsIn(csv) {
++    let lines = 0
++    let inQuotes = false
++    for (const c of csv.trim()) {
++      if (c === '"') inQuotes = !inQuotes
++      else if (c === '\n' && !inQuotes) lines++
++    }
++    return lines
++  }
++  // Rows of cells as CSV.
++  const quoted = (cell) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell)
++  const csvOf = (rows) => rows.map((row) => row.map(quoted).join(',')).join('\n')
++  // Lines of cells separated by tabs (as copied from a spreadsheet), as rows.
++  const rowsOfTabs = (text) => text.split('\n').map((line) => line.split('\t'))
++  // A Markdown table (as Copy View as Markdown writes it), as rows; undefined when the text is none.
++  function rowsOfMarkdown(text) {
++    const lines = text.split('\n').map((line) => line.trim())
++    if (lines.length < 2 || !lines.every((line) => line.startsWith('|')) || !/^\|[\s:|-]+\|?$/.test(lines[1])) return undefined
++    const cells = (line) => line.replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/)
++      .map((cell) => cell.trim().replace(/<br>/g, '\n').replace(/\\\|/g, '|').replace(/\\\\/g, '\\'))
++    return [lines[0], ...lines.slice(2)].map(cells)
++  }
++
++  // A window opened for a file or a link is given it again after every full page load (signing in,
++  // a reload: acdes 0.2.1 makes the window anew and delivers the request once more). So what this
++  // window has acted on is left for the page that follows, which then leaves it alone. A file that
++  // waited for the person to sign in was not acted on: it is imported once they have.
++  const openedKey = 'teable.acde.opened'
++  let opened = []
++  try {
++    const left = JSON.parse(localStorage.getItem(openedKey) ?? 'null')
++    localStorage.removeItem(openedKey)
++    if (left && Date.now() - left.at < 12000) opened = left.marks
++  } catch {}
++  addEventListener('pagehide', () => {
++    try { if (opened.length) localStorage.setItem(openedKey, JSON.stringify({ at: Date.now(), marks: opened })) } catch {}
++  })
++  let listening = Infinity
++  // Whether this is such a second delivery: acted on before, and here as soon as the page listens.
++  const again = (mark) => opened.includes(mark) && performance.now() - listening < 3000
++  // To the front: the person asked for the file or link from another app's window.
++  const front = () => { try { window_.requestActivate() } catch {} }
++
++  // New feature 1: a CSV, TSV or Excel file opened with Teable (from the file manager, or handed
++  // over by another app) becomes a new table in the base open here, and is shown.
++  async function openFile(handle) {
++    const file = await handle.getFile()
++    const mark = `file ${file.name} ${file.size} ${file.lastModified}`
++    if (again(mark)) return
++    front()
++    try {
++      return await importOpened(file)
++    } catch (error) {
++      if (error?.code !== 'not_signed_in') {
++        opened.push(mark)
++        throw error
++      }
++      notice(zh ? `请先注册或登录 Teable，之后会接着导入 ${file.name}。` : `Sign up or sign in to Teable first: ${file.name} is imported right after.`, 0)
++    }
++  }
++  async function importOpened(file) {
++    const mark = `file ${file.name} ${file.size} ${file.lastModified}`
++    const extension = (file.name.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase()
++    const excel = ['xlsx', 'xls'].includes(extension)
++    if (!excel && !['csv', 'tsv', 'tab', 'txt'].includes(extension)) {
++      opened.push(mark)
++      return notice(zh ? `Teable 打不开 ${file.name}：只支持 CSV、TSV 和 Excel 文件。` : `Teable cannot open ${file.name}: CSV, TSV and Excel files only.`, 9000)
++    }
++    if (file.size > 50 * 1024 * 1024) opened.push(mark)
++    if (file.size > 50 * 1024 * 1024) return notice(zh ? `${file.name} 超过 50 MB，太大了。` : `${file.name} is over 50 MB: too large.`, 9000)
++    notice(zh ? `正在导入 ${file.name}…` : `Importing ${file.name}…`, 0)
++    let bytes = new Uint8Array(await file.arrayBuffer())
++    if (['tsv', 'tab'].includes(extension)) bytes = new TextEncoder().encode(csvOf(rowsOfTabs(new TextDecoder().decode(bytes).replace(/\r\n?/g, '\n').replace(/\n+$/, ''))))
++    const { home, table, tables, rows } = await importFile({
++      bytes, file: excel ? file.name : file.name.replace(/\.[^.]+$/, '.csv'),
++      fileType: excel ? 'excel' : 'csv',
++      contentType: excel ? (extension === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') : 'text/csv',
++      name: excel ? undefined : file.name.replace(/\.[^.]+$/, ''),
++    })
++    show({ ...table, baseId: home.id })
++    const more = tables.length > 1 ? (zh ? `，另有 ${tables.length - 1} 张表来自其他工作表` : `, and ${tables.length - 1} more from the other sheets`) : ''
++    opened.push(mark)
++    notice(zh ? `已导入 ${file.name}：表「${table.name}」${rows} 行${more}。` : `Imported ${file.name}: table "${table.name}", ${rows} rows${more}.`)
++    return { table: table.name, rows, tables: tables.length }
++  }
++
++  // New feature 2: what is on the clipboard (cells copied from a spreadsheet, CSV text or a
++  // Markdown table; the first line the column names) becomes a new table.
++  async function newTableFromClipboard() {
++    try {
++      const text = (await navigator.clipboard.readText()).replace(/\r\n?/g, '\n').replace(/\n+$/, '')
++      if (text.split('\n').length < 2) {
++        return notice(zh ? '剪贴板里没有表格：先复制至少两行（第一行是列名）。' : 'No table on the clipboard: copy at least two lines first (the first one the column names).', 9000)
++      }
++      const cells = rowsOfMarkdown(text) ?? (text.includes('\t') ? rowsOfTabs(text) : undefined)
++      const csv = cells ? csvOf(cells) : text
++      // Columns with a line break in a cell: long text, or the import joins the lines.
++      const long = cells ? cells[0].map((_, index) => index).filter((index) => cells.some((row) => row[index]?.includes('\n'))) : []
++      const now = new Date()
++      const two = (n) => String(n).padStart(2, '0')
++      const name = `${zh ? '剪贴板' : 'Clipboard'} ${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}:${two(now.getMinutes())}`
++      notice(zh ? '正在用剪贴板的内容新建表…' : 'Making a table from the clipboard…', 0)
++      const { home, table, rows } = await importFile({ bytes: new TextEncoder().encode(csv), file: 'clipboard.csv', name, expected: cells ? cells.length - 1 : recordsIn(csv), long })
++      show({ ...table, baseId: home.id })
++      notice(zh ? `已新建表「${table.name}」：${rows} 行。` : `New table "${table.name}": ${rows} rows.`)
++      return { table: table.name, rows }
++    } catch (error) {
++      told(error)
++    }
++  }
++
++  // New feature 3: the view open here (its filter, sort and visible fields) on the clipboard as a
++  // Markdown table, for a document, a note or an agent.
++  async function copyViewAsMarkdown() {
++    try {
++      const [, tableId, viewId] = location.pathname.match(/^\/base\/[^/]+\/table\/([^/]+)(?:\/([^/]+))?/) ?? []
++      if (!tableId) return notice(zh ? '先打开一张表。' : 'Open a table first.')
++      const fields = await api('GET', `/table/${tableId}/field${viewId ? `?viewId=${viewId}&filterHidden=true` : ''}`)
++      const { records } = await api('GET', `/table/${tableId}/record?${viewId ? `viewId=${viewId}&` : ''}fieldKeyType=id&cellFormat=text&take=1000`)
++      const cell = (value) => String(value ?? '').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
++      const text = [
++        `| ${fields.map((field) => cell(field.name)).join(' | ')} |`,
++        `| ${fields.map((field) => (field.cellValueType === 'number' ? '---:' : '---')).join(' | ')} |`,
++        ...records.map((record) => `| ${fields.map((field) => cell(record.fields[field.id])).join(' | ')} |`),
++      ].join('\n') + '\n'
++      await navigator.clipboard.writeText(text)
++      const first = records.length === 1000 ? (zh ? '（只取前 1000 行）' : ' (the first 1000 only)') : ''
++      notice(zh ? `已复制 ${records.length} 行 × ${fields.length} 列的 Markdown 表格${first}。` : `Copied ${records.length} rows × ${fields.length} columns as a Markdown table${first}.`)
++      return { rows: records.length, columns: fields.length }
++    } catch (error) {
++      told(error)
++    }
++  }
++
++  // New feature 4: a link to the table open here. Opened anywhere on Dopame OS (a document, a
++  // note, the agent), the system hands it to Teable (acde.config.jsonc "schemes"), which shows the table.
++  const linkOf = (path) => `teable://open${path}`
++  async function copyLink() {
++    try {
++      if (!/^\/base\/[^/]+/.test(location.pathname)) return notice(zh ? '先打开一张表。' : 'Open a table first.')
++      await navigator.clipboard.writeText(linkOf(location.pathname))
++      notice(zh ? '已复制这张表的链接：在 Dopame OS 上任何地方打开它，Teable 都会显示这张表。' : 'Link copied: opened anywhere on Dopame OS, it shows this table in Teable.')
++      return linkOf(location.pathname)
++    } catch (error) {
++      told(error)
++    }
++  }
++  async function openLink(url) {
++    let path
++    try { const link = new URL(url); if (link.protocol === 'teable:' && link.host === 'open') path = link.pathname } catch {}
++    if (!path || !/^\/(base\/[\w-]+(\/table\/[\w-]+(\/[\w-]+)?)?|space(\/[\w-]+)?)\/?$/.test(path)) {
++      return notice(zh ? `这不是 Teable 的表链接：${url}` : `Not a link to a Teable table: ${url}`, 9000)
++    }
++    if (path === location.pathname) return
++    for (let i = 0; i < 50 && !window.next?.router; i++) await new Promise((resolve) => setTimeout(resolve, 100))
++    try { window.next.router.push(path) } catch { location.href = path }
++  }
++  // The same for a link that came as text (a chat message, a note): copy it, then pick this.
++  async function openCopiedLink() {
++    try {
++      const text = (await navigator.clipboard.readText()).trim()
++      if (!/^teable:\/\/\S+$/.test(text)) return notice(zh ? '剪贴板里没有 teable:// 表链接。' : 'No teable:// link on the clipboard.')
++      await openLink(text)
++    } catch (error) {
++      told(error)
++    }
++  }
++
++  // Files and links arrive as requests: to a window opened for them, or handed on by the
++  // background-service window that was started for them (src/server.ts).
++  listening = performance.now()
++  window_.on('request', (request) => {
++    if (request?.kind === 'open-file' && request.handle) openFile(request.handle).catch(told)
++    else if (request?.kind === 'open-link') {
++      const mark = `link ${request.url}`
++      if (again(mark)) return
++      opened.push(mark)
++      front()
++      openLink(String(request.url ?? '')).catch(told)
++    }
++  })
++  // For tests (e2e/new-features.ts) and for debugging from acdev eval.
++  window.__teableDopame = { newTableFromClipboard, copyViewAsMarkdown, copyLink, openLink, openCopiedLink, openFile, rowsOfMarkdown, rowsOfTabs }
++
 +  // Conditions, all of which must hold, as Teable's filter.
 +  const filterOf = (fields, where) => JSON.stringify({
 +    conjunction: 'and',
@@ -346,26 +595,10 @@ new file mode 100644
 +
 +    async import_csv({ csv, name, base }, call) {
 +      if (!csv?.trim()) throw fail('no_csv', 'Give the CSV text, its first line the column names.')
-+      const home = await baseOf(base)
-+      const bytes = new TextEncoder().encode(csv)
-+      const file = `${(name || 'Imported').replace(/[^\w.-]+/g, '_')}.csv`
-+      const signature = await api('POST', '/attachments/signature', { contentType: 'text/csv', contentLength: bytes.length, type: 5 })
-+      await api(signature.uploadMethod ?? 'PUT', signature.url.replace(/^.*?\/api/, ''), bytes, 'text/csv')
-+      const uploaded = await api('POST', `/attachments/notify/${signature.token}?filename=${encodeURIComponent(file)}`)
-+      const analyzed = await api('GET', `/import/analyze?attachmentUrl=${encodeURIComponent(uploaded.presignedUrl)}&fileType=csv`)
-+      const worksheets = Object.fromEntries(Object.entries(analyzed.worksheets).map(([key, sheet]) => [key, {
-+        name: name || sheet.name, useFirstRowAsHeader: true, importData: true,
-+        columns: sheet.columns.map((column, index) => ({ ...column, sourceColumnIndex: index })),
-+      }]))
-+      const imported = await api('POST', `/import/${home.id}`, { worksheets, attachmentUrl: uploaded.presignedUrl, fileType: 'csv', tz: timeZone })
-+      const table = Array.isArray(imported) ? imported[0] : imported
-+      // The rows arrive in the background: wait for them (the header is not a row).
-+      const expected = csv.trim().split(/\r?\n/).length - 1
-+      let rows = 0
-+      for (let i = 0; i < 60 && rows < expected && !call.signal.aborted; i++) {
-+        await new Promise((resolve) => setTimeout(resolve, 500))
-+        rows = (await api('GET', `/table/${table.id}/record?fieldKeyType=name&take=1000`)).records.length
-+      }
++      const { home, table, rows } = await importFile({
++        bytes: new TextEncoder().encode(csv), file: `${(name || 'Imported').replace(/[^\w.-]+/g, '_')}.csv`,
++        name, base, signal: call.signal, expected: recordsIn(csv),
++      })
 +      return { table: table.name, base: home.name, fields: (await fieldsOf(table)).map((field) => field.name), rows, shown: show({ ...table, baseId: home.id }) }
 +    },
 +
@@ -401,7 +634,7 @@ new file mode 100644
 +    sign_in: (args) => enter('signin', args),
 +  }
 +
-+  for (const [name, handler] of Object.entries(handlers)) {
++  for (const [name, handler] of actions ? Object.entries(handlers) : []) {
 +    actions.handle(name, async (args, call) => {
 +      try {
 +        return { ok: true, output: fitted(await handler(checked(name, args ?? {}), call)) }

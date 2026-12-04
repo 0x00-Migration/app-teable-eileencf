@@ -28,6 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 3. **再开一个窗口**：菜单栏「文件 › 新窗口」（Ctrl+N）。两个窗口看的是同一份数据，一边改，另一边实时更新。
 4. **退出**：关掉所有 Teable 窗口就行。约半分钟后后端自己停下，程序坞里的「Teable 后台服务」也跟着消失。这半分钟内再打开 Teable 不用等启动。不要手动关「Teable 后台服务」这个窗口：关掉它后端就停了，还开着的 Teable 窗口要等约 10 秒才恢复。
 5. 数据只存在这台机器上，不联网也能用。附件存本地。
+6. **Dopame OS 版新加的功能**（用文件管理器里的表格文件直接建表、从剪贴板建表、把视图复制成 Markdown、表链接）见下面的「新功能」一节。
 
 ## 原项目
 
@@ -41,11 +42,11 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 
 | 改动 | 为什么 |
 |---|---|
-| `src/server.ts`（新的后端入口） | 拉起随包的 PostgreSQL 和 Redis，跑数据库迁移，再加载 Teable 自己的 NestJS 后端（Next.js 前端挂在 Nest 里，页面和 API 都从这里出）。在 Dopame 上拆成「前端转发」和「引擎」两个进程，原因见下一节。 |
+| `src/server.ts`（新的后端入口） | 拉起随包的 PostgreSQL 和 Redis，跑数据库迁移，再加载 Teable 自己的 NestJS 后端（Next.js 前端挂在 Nest 里，页面和 API 都从这里出）。在 Dopame 上拆成「前端转发」和「引擎」两个进程，原因见下一节。 启动 Teable 时带着的文件或链接先到后台服务窗口，由它转交给随后打开的 Teable 窗口。 |
 | `src/backend/migrate.ts` | 用 `pg` 按 Prisma 的方式执行 meta 库和 data 库两套迁移，并写同样的 `_prisma_migrations` 记录，所以 `prisma migrate status` 照样能读。这样包里不用带 Prisma CLI 和 schema engine。 |
 | `patches/teable/0001-scroll-area-without-display-table.patch` | acde 1.2.3 的排版引擎有个问题：`display: table` 里的子元素高度会算成 0。Radix ScrollArea 正好这样包内容，结果整页空白。补丁让它的内层改用 `display: block`，外观不变。 |
-| `patches/teable/0002-dopame-menus-and-actions.patch` | 页面里多引一个脚本 `images/acde.js`，做两件事：给窗口加菜单「文件 › 新窗口（Ctrl+N）/ 关闭窗口」（`acde:window` 的 `setMenus`、`acde:open` 的 `newWindow`）；登记总管可以调用的 13 个动作（`acde:actions` 的 `handle`，见下面「总管」一节）。在浏览器里打开时这个脚本什么也不做。 |
-| `acde.config.jsonc` | `entry: "/"`：窗口直接打开后端页面。`multiple: true` 加 `capabilities.open: ["teable"]`：允许开多个窗口（核心功能 4，以及下面说的「后台服务窗口 + Teable 窗口」）。`size`：窗口默认 960×600，比系统默认的 800×600 大一点，1280×800 的屏幕也放得下。`actions`：声明总管可以调用的 13 个动作。`backend.lifetime: "app"`：所有窗口共用一个后端。 |
+| `patches/teable/0002-dopame-menus-and-actions.patch` | 页面里多引一个脚本 `images/acde.js`，做三件事：给窗口加菜单「文件 › 新窗口（Ctrl+N）/ 关闭窗口」和「表格」（`acde:window` 的 `setMenus`、`acde:open` 的 `newWindow`）；登记总管可以调用的 13 个动作（`acde:actions` 的 `handle`，见下面「总管」一节）；实现原版没有的四项功能（打开文件建表、剪贴板建表、视图复制为 Markdown、表链接，见「新功能」一节；文件和链接由 `acde:window` 的 `request` 事件送来）。在浏览器里打开时这个脚本什么也不做。 |
+| `acde.config.jsonc` | `entry: "/"`：窗口直接打开后端页面。`multiple: true` 加 `capabilities.open: ["teable"]`：允许开多个窗口（核心功能 4，以及下面说的「后台服务窗口 + Teable 窗口」）。`size`：窗口默认 960×600，比系统默认的 800×600 大一点，1280×800 的屏幕也放得下。`actions`：声明总管可以调用的 13 个动作。`backend.lifetime: "app"`：所有窗口共用一个后端。 `mimeTypes`（CSV、TSV、Excel）和 `schemes: ["teable"]`：告诉系统 Teable 能打开这几种文件和 `teable://` 链接（「新功能」1 和 4）。 |
 | 环境配置（都在 `server.ts` 里） | `PUBLIC_ORIGIN=http://acde.local`（窗口的地址）；附件用本地存储；`NEXTJS_DIR` 和多语言文件路径指向包里的位置；`SECRET_KEY` 在第一次启动时随机生成，存在数据目录里。 |
 | `scripts/build-teable.sh` | 按 Teable 官方镜像（`upstream/dockers/teable/Dockerfile`）的步骤构建：安装依赖、构建、删源码、只装生产依赖、生成 Prisma client。不构建插件服务，因为插件不在验收范围内。最后删掉所有 `tsconfig*.json`：Bun 会套用其中的 `paths`，把 `@teable/*` 指回不存在的 TS 源码。 |
 | `install.sh` | 一条命令下载、校验、安装；检测到 packages 目录是新建的就提示注销重登。 |
@@ -97,6 +98,7 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 - `e2e/core-api.ts`：通过 HTTP API 走一遍第 1、2、3、5 条，共 8 项检查。加 `ACDEV_SESSION=vm` 时请求从 `acdev vm` 里 Teable 窗口的页面发出（自动跳过「Teable 后台服务」窗口）。
 - `e2e/realtime-window.ts`：对应第 4 条。开第二个窗口（和菜单「新窗口」同一个调用），两个窗口登录同一账号、打开同一个看板；窗口 1 改卡片名、换列、加记录，检查窗口 2 不刷新就跟着变。对 `acdev vm` 里装好的应用运行：`ACDEV_SESSION=vm bun e2e/realtime-window.ts`。
 - `e2e/persist.ts`：写入 200 行和一个附件，之后检查数据和附件都还在。
+- `e2e/new-features.ts`：「新功能」一节的四项，见那一节。
 - `scripts/test-package.sh`：按 Dopame OS 的方式启动打好的包（全新环境变量、数据目录作工作目录、acdev 的 listen 预加载、Bun；没有桌面，所以设 `TEABLE_WINDOWS=one` 走单窗口方式），依次：跑 `core-api`；写数据；像页面加载那样重启后端（引擎要留着，新后端 5 秒内要能应答）并核对数据；像关应用那样 SIGKILL 所有进程，再启动并核对数据。CI 每次推送都跑，Mac 上用 `scripts/test-package-in-docker.sh`。
 
 **12-04 实测记录**（`acdev vm`，ISO 装出来的 Dopame OS 2026-12-03、acdes 0.2.1；装的是 main 的 CI 发布包 `build-3`，提交 `67c5957`）：
@@ -109,6 +111,62 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 - 总管动作：13 个动作按「总管」一节的测试数据走了一遍，结果都符合预期（公式 7.5 / 4 / 7，汇总 14.5 → 32，第二个窗口 2 秒内看到新记录，5 种错误输入都返回对应的错误码，400 行的结果被截到 100 行）。
 - 界面导入（这一项是推送前在本地构建的同一份代码上验的，发布包上没有重做）：用真实的鼠标点击走了一遍「Create › CSV file」，系统的文件选择框能弹出，选中 4 行的 CSV 后导入出 4 行，网格视图显示正常。
 - 没有验的：真机（只在虚拟机里测过）；用鼠标键盘把五项功能逐项手点一遍（上面主要是脚本通过窗口里的页面发请求；界面上实际点过的只有启动器、注册表单、导入 CSV 和看板显示）；长时间使用（最长连走过六遍）。
+
+## 新功能
+
+原版 Teable 是网页应用，没有下面这四项；它们都是 Dopame OS 版新加的，代码在 `images/acde.js`（补丁 0002）和 `acde.config.jsonc`。菜单栏多了一个「表格」菜单，放其中三项的命令。命令的结果显示在窗口底部的一行提示里，几秒后自己消失。
+
+### 1. 用 Teable 打开 CSV / TSV / Excel 文件
+
+- **用途**：原版要导入文件，得先进到数据库里，点「Create › CSV file」，再在文件选择框里找到文件、核对列、点导入。现在在系统的「文件」应用里直接用 Teable 打开一个表格文件，它就成为一张新表并显示出来；别的应用（或总管）把文件交给 Teable 打开也一样。支持 `.csv`、`.tsv`、`.xlsx`、`.xls`；第一行当列名，列类型由 Teable 的导入功能自动判断；Excel 的每张工作表各成一张表。
+- **验证步骤**：
+  1. 准备一个 CSV 文件，例如 `~/Documents/people.csv`，内容四行数据：`Name,Score,Team` / `Alice,90,Red` / `Bob,75,Blue` / `Carol,82,Red` / `Dan,60,Green`。
+  2. 打开 Teable 并登录。打开「文件」应用，进到「文档」，右键 `people.csv` →「打开方式…」→ 选「Teable」。
+  3. 切到 Teable 窗口（实测系统不会自动把它提到前面，「文件」窗口仍在最前，见下面的实测记录）。预期：底部先提示「正在导入 people.csv…」，几秒后提示「已导入 people.csv：表「people」4 行」，窗口显示新表 people（Name、Score、Team 三列，4 行，Score 是数字列）。
+  4. Teable 没开着时做第 2 步也可以：Teable 启动后直接导入。还没注册或登录时，底部提示「请先注册或登录 Teable，之后会接着导入 people.csv」，注册或登录完自动导入，只导入一次。
+  5. 有 `acdev` 的话也可以用命令：`acdev open teable /home/tester/Documents/people.csv --session vm`（文件是虚拟机里的路径）。
+- 放进哪个数据库：窗口里正开着的那个；没开着时，只有一个数据库就放进它，一个都没有就新建「My space / My base」；有多个又没开着任何一个时，提示先打开要放进去的数据库。
+- 文件超过 50 MB、或者不是上面四种类型时，提示原因，不导入。
+
+### 2. 从剪贴板新建表
+
+- **用途**：把别处复制的表格内容直接变成一张表，不用先存成文件再导入。认三种内容：从电子表格里复制的单元格（制表符分隔）、CSV 文本、Markdown 表格。第一行当列名。
+- **验证步骤**：
+  1. 在任意应用里复制下面三行（比如在「文本编辑」里输入后全选复制）：`Item,Price` / `Tea,12.5` / `Coffee,30`。
+  2. 在 Teable 里打开任意一张表，点菜单「表格 › 从剪贴板新建表」（Ctrl+Shift+V）。
+  3. 预期：底部提示「已新建表「剪贴板 月-日 时:分」：2 行」，窗口显示新表，Item、Price 两列，Price 是数字列，两行是 Tea 12.5 和 Coffee 30。
+  4. 剪贴板里不到两行时，提示「剪贴板里没有表格：先复制至少两行（第一行是列名）」，不建表。
+
+### 3. 把当前视图复制为 Markdown 表格
+
+- **用途**：把正在看的视图（按它的筛选、排序和显示的列）复制成 Markdown 表格，贴进文档、笔记，或者贴给总管当上下文。原版只能复制选中的单元格，贴出来是制表符文本。最多 1000 行；单元格里的 `|` 和换行会转义，数字列右对齐。
+- **验证步骤**：
+  1. 在 Teable 里打开功能 1 导入的 people 表，点菜单「表格 › 把当前视图复制为 Markdown」（Ctrl+Shift+C）。
+  2. 预期：底部提示「已复制 4 行 × 3 列的 Markdown 表格」。
+  3. 打开「文本编辑」粘贴，预期第一行是 `| Name | Score | Team |`，第二行是 `| --- | ---: | --- |`，后面四行各是一条记录（如 `| Alice | 90.00 | Red |`）。
+  4. 和功能 2 连起来验：复制完直接点「表格 › 从剪贴板新建表」，得到一张内容相同的新表。
+
+### 4. 表链接（`teable://`）
+
+- **用途**：给一张表（连同视图）生成一个链接，贴在文档、笔记或聊天里；之后在 Dopame OS 上打开这个链接，系统把它交给 Teable，Teable 直接显示那张表，没开着就先启动。原版的链接是浏览器地址（`http://localhost:3000/...`），在 Dopame OS 上没有地址栏可贴，也不能从别的应用跳进来。
+- **验证步骤**：
+  1. 在 Teable 里打开一张表，点菜单「表格 › 复制这张表的链接」（Ctrl+Shift+L）。预期：底部提示已复制；粘贴出来形如 `teable://open/base/bse…/table/tbl…/viw…`。
+  2. 在侧栏点到别的表（或回到空间页），点菜单「表格 › 打开剪贴板里的表链接」（Ctrl+Shift+O）。预期：窗口回到第 1 步那张表。
+  3. 由系统来打开（验证别的应用里的链接能跳进 Teable）：`acdev eval desktop "import('acde:open').then(m => m.open({ kind: 'open-link', url: '<第 1 步的链接>' }))" --session vm`。预期：Teable 窗口显示那张表；先把 Teable 的窗口都关掉、等半分钟再执行，Teable 会启动并显示那张表。
+  4. 把链接改成不是表的地址（如 `teable://open/../../admin`）再打开，预期提示「这不是 Teable 的表链接」，页面不动。
+- 链接只在这台机器的这份数据里有效（表和视图的编号是本机数据库里的）。
+
+**自动验证**：`ACDEV_SESSION=vm TEABLE_TEST_CSV=/home/tester/Documents/people.csv bun e2e/new-features.ts`，对着 `acdev vm` 里开着的 Teable 窗口检查上面四项，共 13 项检查（Markdown 的内容和转义、Markdown 和制表符文本各建一张表并核对单元格、没有表格时的提示、链接的复制和由系统打开、非法链接被拒、打开文件导入一张表、窗口刷新后不重复导入）。
+
+**12-04 实测记录**（`acdev vm`，acdes 0.2.1；装的是发布包 `build-4`，再换上这次提交的清单、后端和页面脚本，没有重新打整包）：
+
+- `e2e/new-features.ts` 13 项全过。
+- 功能 1：在「文件」应用里右键 `people.csv` →「打开方式…」，列表里有 Teable，用真实的鼠标点击选它，导入出一张 4 行的表。`acdev open teable <文件>` 分别试了 CSV（4 行）、TSV（2 行，带逗号和引号的单元格原样保留）、两张工作表的 `.xlsx`（得到 Orders 3 行和 Stock 2 行两张表）。Teable 没开着（已登录过）时打开 `.xlsx`：13 秒后导入完成。清空数据后（没有账号）打开文件：18 秒后到注册页并提示先注册，注册后 6 秒内自动导入，表只有一张；之后刷新窗口，仍只有一张。`.xls` 没有测。
+- 窗口不会自动到前面：Teable 开着、焦点在「文件」窗口时用 Teable 打开文件，文件被导入了，但最前面的仍是「文件」窗口，要自己切到 Teable 才看得到。`images/acde.js` 收到文件或链接时调用了 `requestActivate()`（文档说系统可以把它降级成「请求注意」），实测没有把窗口提到前面。
+- 功能 2、3、4：菜单里的四个命令用真实的鼠标点击各走了一遍，再用键盘快捷键各走了一遍，结果都和上面的预期一致；剪贴板的三种内容（CSV 文本、制表符文本、Markdown 表格）各建过一张表。由系统打开链接：Teable 开着时跳到那张表；窗口全关、进程退出后打开，14 秒后显示那张表。
+- 没有验的：真机；从别的应用的界面里点一个 `teable://` 链接（系统自带的应用里没找到能点自定义链接的地方，上面是用系统的打开接口发的同一种请求）；总管把文件交给 Teable；超过 1000 行的视图和 50 MB 以上的文件只看了代码里的限制，没有实际造数据测。
+- 这次顺带确认的一个平台行为：窗口每次整页加载（注册、登录、刷新）后，系统会把当初打开它的那个文件或链接再投递一次。不处理的话每刷新一次就多导入一张表，所以 `images/acde.js` 记下这个窗口已经处理过的请求，重复投递的不再处理。
+
 
 ## 开发
 
