@@ -33,9 +33,25 @@ else
   base=https://github.com/$repo/releases/download/$version
 fi
 
+# A download of this size breaks off now and then on a poor connection (measured: at 32 % on the
+# first try in a Dopame OS guest): it is taken up where it stopped, not started again.
 download() { # url file
-  if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 --progress-bar -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then wget -q --show-progress -O "$2" "$1"
+  if command -v curl >/dev/null 2>&1; then
+    tries=0
+    while :; do
+      code=0
+      curl -fL --retry 3 --connect-timeout 30 -C - --progress-bar -o "$2" "$1" || code=$?
+      [ "$code" = 0 ] && break
+      tries=$((tries + 1))
+      # 22: the server answered with an error (no such release, ...); asking again does not help.
+      if [ "$code" = 22 ] || [ "$tries" -ge 20 ]; then
+        echo "could not download $1 (curl: $code); check the connection and run again" >&2
+        exit 1
+      fi
+      echo "the connection broke off; continuing the download (try $((tries + 1)))" >&2
+      sleep 2
+    done
+  elif command -v wget >/dev/null 2>&1; then wget -q --show-progress -c --tries=20 -O "$2" "$1"
   else echo "needs curl or wget" >&2; exit 1
   fi
 }
