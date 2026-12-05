@@ -224,6 +224,10 @@ async function startPostgres() {
   ], 'postgres')
   const admin = () => new pg.Client({ host: sockets, user: DB_USER, database: 'postgres' })
   await waitFor('PostgreSQL', async () => {
+    // The server's own word that it takes connections (line 8 of postmaster.pid, what pg_ctl
+    // reads). One tried before that is refused and logged as FATAL: a dozen such lines in the log
+    // while a database that was killed with the app's sandbox recovers.
+    if (readFileSync(join(data, 'postmaster.pid'), 'utf8').split('\n')[7]?.trim() !== 'ready') return false
     const client = admin()
     await client.connect()
     await client.end()
@@ -277,15 +281,32 @@ async function migrateDatabase() {
   }
 }
 
+function link(path: string, target: string) {
+  const current = lstatSync(path, { throwIfNoEntry: false })
+  if (current?.isSymbolicLink() && readlinkSync(path) === target) return
+  if (current && !current.isSymbolicLink()) throw new Error(`${path} exists and is not a link; move it away`)
+  if (current) unlinkSync(path)
+  symlinkSync(target, path)
+}
+
 function linkIntoWorkdir(links: Record<string, string>) {
-  for (const [name, target] of Object.entries(links)) {
-    const path = join(appData, name)
-    const current = lstatSync(path, { throwIfNoEntry: false })
-    if (current?.isSymbolicLink() && readlinkSync(path) === target) continue
-    if (current && !current.isSymbolicLink()) throw new Error(`${path} exists and is not a link; move it away`)
-    if (current) unlinkSync(path)
-    symlinkSync(target, path)
+  for (const [name, target] of Object.entries(links)) link(join(appData, name), target)
+}
+
+// A directory in the working directory with a link to each thing in `from` (a directory of the
+// package), but for the names in `own`: those the caller makes. Links to what an update of the
+// package no longer has are removed.
+function mirrorIntoWorkdir(name: string, from: string, own: string[]) {
+  const dir = join(appData, name)
+  // Up to build-7 the whole of apps/ was one link.
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(dir)
+  ensureDir(dir)
+  const names = readdirSync(from).filter((entry) => !own.includes(entry))
+  for (const entry of readdirSync(dir)) {
+    const path = join(dir, entry)
+    if (!names.includes(entry) && lstatSync(path).isSymbolicLink()) unlinkSync(path)
   }
+  for (const entry of names) link(join(dir, entry), join(from, entry))
 }
 
 let stopping = false
@@ -453,10 +474,19 @@ async function engine() {
   // downloads, and packages of other versions than the build's.
   linkIntoWorkdir({
     static: join(teableRoot, 'apps/nestjs-backend/static'),
-    apps: join(teableRoot, 'apps'),
     dist: join(teableRoot, 'apps/nestjs-backend/dist'),
     node_modules: join(teableRoot, 'node_modules'),
+    // Teable looks for the data database's migrations in community/packages/db-data-prisma under
+    // the working directory, and logs an error at every start when they are not there.
+    community: teableRoot,
   })
+  // apps/ the same, except for one directory that has to take writes: Next.js keeps the images it
+  // has resized in apps/nextjs-app/.next/cache. Linked from the package that is read-only (EROFS),
+  // which Next.js 16 does not catch: an unhandled rejection in the log for each image.
+  mirrorIntoWorkdir('apps', join(teableRoot, 'apps'), ['nextjs-app'])
+  mirrorIntoWorkdir('apps/nextjs-app', join(teableRoot, 'apps/nextjs-app'), ['.next'])
+  mirrorIntoWorkdir('apps/nextjs-app/.next', join(teableRoot, 'apps/nextjs-app/.next'), ['cache'])
+  ensureDir(join(appData, 'apps/nextjs-app/.next/cache'))
   process.chdir(appData)
   log(`starting Teable from ${teableRoot} on port ${port}`)
   await import(pathToFileURL(join(teableRoot, 'apps/nestjs-backend/dist/index.js')).href)

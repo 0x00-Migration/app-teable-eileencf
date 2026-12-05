@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 
 - 脚本做了什么：下载本仓库 CI 构建并测过的最新安装包（GitHub Release 里的 `teable-linux-x64.tar.gz`，约 480 MB；中途断线会接着下，不用重来），校验 SHA-256，再整个放进 `~/.local/share/acde/packages/teable`，这是 Dopame 查找应用的目录。
 - **如果脚本提示「请注销再重新登录」**：说明这台机器上 `~/.local/share/acde/packages` 是刚建的。Dopame 会话只监视登录时就存在的这个目录，所以要注销再登录一次，启动器里才会出现 Teable。以后更新不用再注销。
-- 指定版本：`TEABLE_VERSION=build-<编号> sh install.sh`，编号见 Releases 页面。
+- 指定版本：`TEABLE_VERSION=build-<编号> sh install.sh`，编号见 Releases 页面。数据目录被 `build-8` 或更新的版本打开过以后，不能再换回 `build-7` 及更早的版本（那些版本会在启动时报 `apps exists and is not a link`）。
 - 更新：先关掉 Teable 的所有窗口，再运行一遍同一条命令。数据在另一个目录，不受影响。
 - 卸载：`rm -rf ~/.local/share/acde/packages/teable`。要连数据一起删，再删 `~/.local/share/acde/storage/app-teable`。
 - 不用脚本：从 Releases 下载 `teable-linux-x64.tar.gz`，解到 `~/.local/share/acde/packages/teable` 即可。CI 每次运行的 Artifacts 里也有同样的包，下载需要登录 GitHub。
@@ -66,6 +66,8 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 | 首次启动时 Bun 会把找不到的可选依赖（Next.js 的 SWC、sharp 等，约 250 MB）自动下载进 `~/.bun`，而 `~/.bun` 在内存盘里，计入上面的 1 GiB | 应用第一次启动就被系统结束 | 引擎用 `bun --smol --no-install` 启动（不自动下载）；Bun 的转译缓存（约 90 MB）放到数据目录；PostgreSQL `shared_buffers=32MB`；两个 Prisma 客户端的连接池各限 5 个 |
 | （同一个 1 GiB）Bun 的即时编译器（JIT）会不断把热代码编译成机器码，这部分内存不在 JS 堆里，也不归还 | 引擎每走一遍核心功能多占约 20 MB：本机连走八遍 606→767 MB，虚拟机里第六遍开始被限速 | 引擎用 `BUN_JSC_useJIT=false` 启动，只用解释器。连走八遍 554→584 MB，总耗时不变（86 秒对 84 秒，时间主要花在数据库上）；代价是冷启动从约 9 秒变成 11–13 秒 |
 | Teable 的空间页（项目列表）按宽屏设计：左侧栏 288 px 加内容区最小 760 px，一共要 1048 px，放不下的部分直接裁掉、不出滚动条；而系统在整页加载（注册或登录后的跳转、刷新）时会把窗口变回 800×600 | 注册完进到空间页，右上角的「Create a project」按钮和列表靠右的列被裁掉一半 | `images/acde.js` 做两件事：① 窗口宽度不到 1048 px 时，允许内容区收窄，并把项目列表右边的协作者栏收起来（协作者在 Settings › Collaborators 里照样能看），把宽度让给项目列表；② 整页加载后把窗口恢复成上次拉成的大小，没拉过就恢复成清单里的 960×600。实测 800×600 和 960×600 两种宽度下空间页都没有被裁掉的内容；表格、看板、回收站、空间设置、管理后台这几页在 800 宽下本来就不裁（表格类内容自己带横向滚动） |
+| 安装包目录在沙箱里是只读的，而 Next.js 要把缩放过的图片存到自己目录下的 `.next/cache` | 全新安装后第一次打开空间页，后端日志里出现两条没处理的异常（`EROFS: read-only file system, mkdir …/.next/cache`）；页面照常显示，进程也没退出 | `src/server.ts`：数据目录里的 `apps/` 原来是指向安装包的一个链接，现在是一个真目录，里面逐项链接到安装包，只有 `apps/nextjs-app/.next/cache` 是数据目录里的真目录，图片缓存写在这里。每次启动按安装包重新对一遍链接，更新安装包后照样生效 |
+| 关应用时沙箱被 SIGKILL（见上），下次启动 PostgreSQL 要先做几秒的恢复 | 启动脚本原来每 0.2 秒试连一次，恢复期间每次都被拒绝，PostgreSQL 各记一条 `FATAL: the database system is not yet accepting connections`（实测一次重开 13 条）。不影响使用，但日志里像是出了错 | `src/server.ts` 先读 PostgreSQL 自己写的状态（`postmaster.pid` 第 8 行，`pg_ctl` 也是读它），到 `ready` 才连 |
 | 会话登录时 `~/.local/share/acde/packages` 不存在的话，之后装进去的应用不会被发现 | 第一次装应用的人在启动器里找不到它 | `install.sh` 检测到这种情况就提示注销重登 |
 
 另外：最小化的后台服务窗口不会被系统降速（实测最小化前后接口延迟中位数都是 28 毫秒）。隐藏窗口（`hide()`）在 acdes 0.2.1 上会在屏幕上留一个窗口轮廓，所以用最小化。
@@ -111,6 +113,17 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 - 总管动作：13 个动作按「总管」一节的测试数据走了一遍，结果都符合预期（公式 7.5 / 4 / 7，汇总 14.5 → 32，第二个窗口 2 秒内看到新记录，5 种错误输入都返回对应的错误码，400 行的结果被截到 100 行）。
 - 界面导入（这一项是推送前在本地构建的同一份代码上验的，发布包上没有重做）：用真实的鼠标点击走了一遍「Create › CSV file」，系统的文件选择框能弹出，选中 4 行的 CSV 后导入出 4 行，网格视图显示正常。
 - 没有验的：真机（只在虚拟机里测过）；用鼠标键盘把五项功能逐项手点一遍（上面主要是脚本通过窗口里的页面发请求；界面上实际点过的只有启动器、注册表单、导入 CSV 和看板显示）；长时间使用（最长连走过六遍）。
+
+**12-05 复查后端日志**（同一台虚拟机，`build-5` 的安装包换上本次提交的 `src/server.ts`）：对照「跑得稳」里「后端日志里没处理的异常」一条，把 `build-5` 全新安装后留下的日志从头查了一遍，发现三类问题并修掉：
+
+- 第一次打开空间页时有两条没处理的异常（Next.js 往只读的安装包目录里建图片缓存目录，`EROFS`）；每次启动有一条 error 级别的 `Failed to scan data database migrations: Data DB migrations directory not found`（Teable 按 `community/packages/db-data-prisma` 找迁移目录，数据目录里没有这个链接）；退出后再打开时有 13 条 PostgreSQL 的 `FATAL: not yet accepting connections`。处理办法见「为 Dopame OS 做的适配」表的最后两行，迁移目录是在数据目录里加了一个 `community` 链接。
+- 修完以后：清空数据按全新安装走一遍（从启动器打开 17.3 秒到注册页 → 没有账号时用 Teable 打开 `people.csv` → 注册后 6 秒内导入 → `new-features` 13 项、`core-api`、`realtime-window` 5 项全过），再走第二遍 `core-api` 和 `realtime-window`（全过，另一个窗口 482–573 毫秒后看到改动），后端日志 2130 行里没有 error 级别的记录，也没有 `unhandled`、`uncaught`、`EROFS`、`FATAL` 字样；图片缓存写进了数据目录（2 个文件，24 KB）。
+- 老数据目录升级：`build-5` 用过的数据目录直接换上新的启动脚本，11.5 秒打开，仍是登录状态，表和记录都在。
+- 改设置后完全退出再打开：把主题改成深色（存在窗口页面的本地存储里）、把用户名改掉（存在数据库里），关掉所有 Teable 窗口等进程全部退出，再从启动器打开（13.8 秒）：主题仍是深色，用户名仍是改过的，窗口大小 960×600，数据库 1 个、表 1 张、记录 3 条都没变。这次重开和之后又一次重开（11.6 秒）的日志里没有 error 级别的记录，后一次也没有新的 `FATAL` 行。
+- 内存：后端所在的沙箱 881 MB（限速线 921 MB），界面窗口的沙箱 383 MB，没有被限速，没有进程因内存被系统结束。
+- 内存，重启虚拟机后再测（冷启动，安装包的文件都要重新读进缓存，和刚装好第一次用的情形一样）：全新数据走完上面「由总管自己调用」的五项（见「总管」一节），后端沙箱峰值 922 MB，碰到了 921 MB 的限速线，内核记了 916 次回收，回收掉的是文件缓存（约 337 MB），进程因此累计等待 6 毫秒（`memory.pressure` 的 total），进程自己占用的内存 627 MB，没有进程被结束，动作耗时没有变长。也就是说会碰线，但碰线时让出去的是缓存，目前没有造成能感觉到的卡顿；余量确实小，长时间使用后进程内存再涨 300 MB 就会真的被限速。
+- 整包测试 `scripts/test-package-in-docker.sh` 在本机带着这次改动构建的包上通过（`core-api`、`persist`、后端重启后 1 秒应答、整个应用被结束后 13 秒重新应答且 200 行和附件都在）。
+- 没有验的：上面是把新的启动脚本放进已安装的 `build-5` 验的，CI 重新打出的整包要等推送后再装一遍；界面语言的切换没有验（只验了主题和用户名两项设置）。
 
 ## 新功能
 
@@ -197,13 +210,13 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 - **插件不可用**：没有构建和启动插件服务（插件、AI、自动化不在 SH-009 的验收范围内），图表等插件面板打不开。
 - **acde 引擎的两个排版问题**（不是 Teable 的问题，已有复现页）：`display: table` 的子元素高度为 0，用补丁 0001 绕开了；父元素样式变化后，子孙元素不会重新排版。目前没在 Teable 里看到第二个问题造成的显示错误。
 - **Teable 自身的提示**：第一次打开会弹出「Thank you for using Teable」（只弹一次）。管理员页面顶部会提示开放注册且没开邮件验证，这是原版行为，单机使用可以忽略。
-- 日志里能看到 `DataDbMigrationService ... directory not found` 和一条 `pg_input_is_valid ... does not exist`（Teable 先试 PostgreSQL 16 的函数，不行就换别的写法），都不影响使用。
+- **日志里每次启动都有的两行**（后端日志在 `~/.local/share/acde/storage/app-teable/backend-data/teable.log`，随包的 PostgreSQL 和 Redis 的输出也在里面）：`[postgres] ERROR: function pg_input_is_valid(unknown, unknown) does not exist`，Teable 启动时先试 PostgreSQL 16 才有的函数，不行就换别的写法（随包的是 15）；`[redis] WARNING Memory overcommit must be enabled`，这是系统内核的设置，应用改不了，Redis 这边每次写入都落盘（`appendfsync always`）。两行都不影响使用。Teable 自己的日志里另有 4 条 warn 级别的提示（没配邮件、没配人机验证、没开性能缓存、没装邮件预览），都是单机使用时的正常状态。
 
 ## 总管
 
 总管（Dopame OS 的系统 Agent）通过**应用动作**使用 Teable。应用在清单里声明了 13 个动作（`acde.config.jsonc` 的 `actions`，每个都有名称、用途和参数格式），页面用 `acde:actions` 登记处理函数（`patches/teable/0002` 里的 `images/acde.js`）。只用这些动作就能走完全部五项核心功能，下面给出每一步的测试数据和预期结果。
 
-按平台方 2026-12-04 的说明，总管目前读不到、也点不了第三方应用窗口里的控件（应用跑在独立进程里，总管的屏幕工具只看得到桌面自己的页面），所以总管对 Teable 的操作都走动作，不靠读页面。这一点我们没有在真机上自己验证过。
+总管目前读不到、也点不了 Teable 窗口里的控件，所以总管对 Teable 的操作都走动作，不靠读页面。平台方 2026-12-04 的说明是：应用跑在独立进程里，总管的屏幕工具只看得到桌面自己的页面。12-05 在虚拟机里验过（见本节末尾的实测）：系统读页面的工具对 Teable 窗口返回空，提示 `the page of w… runs in another process`；系统自带的「文件」「文本编辑」窗口能读到控件。真机上没有验过。
 
 | 动作 | 做什么 | 核心功能 |
 |---|---|---|
@@ -301,7 +314,21 @@ open_window     {"table":"People","view":"Nope"}
 
 审批：每次调用，系统都会先问系统总管（`app.operate`）。在这个镜像上，应用自己声明的动作按规则自动放行，只记审计，不弹确认页。系统日志里能看到每次调用的记录，例如 `apps.operate op-60: teable.find_records … verdict=granted by=rule rule=33 … ended: ok in 317 ms`（`acdev timeline --session vm` 可查）。
 
-还没验的：真机；由总管在对话里自己决定调用哪个动作（上面是用 `acdev action` 代替总管发起的，返回里带 `untrusted: true`）。
+**12-05 由总管自己调用**（同一台虚拟机；总管原本没有配模型，一问就报 `No API key found for the selected model`，在「设置 › 总管和 Agent › 模型服务」里接了一个局域网里的 OpenAI 兼容服务（一个 27B 的本地模型），之后才能用）。全新数据，Teable 开在注册页，每项只对总管说一段中文，不提动作的名字：
+
+| 对总管说的事 | 总管调用的动作（系统日志 `apps.operate`，调用方都是 `boss`，全部 `ok`） | 结果 | 用时 |
+|---|---|---|---|
+| 注册账号 boss@example.com | `sign_up` | 窗口进入「All spaces」，账号是管理员 | 179 秒 |
+| 建 Orders 表（5 个字段、3 条记录），问 Done 的记录并按 Qty 排 | `create_table`、`find_records` | 回答 Plum（7）、Apple（3），没有 Pear | 70 秒 |
+| 加公式 Total，建 Customers，关联，把 Done 的订单设成 Ada，加汇总 Spent；再把 Apple 的 Qty 改成 10 | `add_formula`、`create_table`、`link_tables`、`update_records`、`add_rollup`、`find_records`、`update_records`、`find_records` | 回答 Spent 先是 14.5，改完是 32 | 114 秒 |
+| 把一段 CSV 导入成 People 表，建按 Team 分列的看板 | `import_csv`、`add_kanban` | 4 行，看板 3 列 Blue / Green / Red | 35 秒 |
+| 再开一个窗口显示这个看板，加一条记录 Eve | `open_window`、`add_records` | 两个窗口的 Blue 列都出现 Eve，页面都没有重新加载 | 66 秒 |
+
+五项核心功能共 15 次调用，13 个动作里用到 11 个（没用到 `sign_in` 和 `list_tables`），没有失败的调用。用时主要花在模型上，动作本身 0.2–1.2 秒。
+
+同一次还试了让总管不用动作、直接读页面去点「筛选」按钮：它对两个 Teable 窗口读了十几次页面，读到的元素树都是空的，筛选条件没有加上，它自己的回答是「Teable 窗口里的页面元素树是空的，一个控件都没读到」。所以「总管只靠读页面操作 Teable」在这个系统版本上做不到。
+
+还没验的：真机；验收环境里总管用的模型（上面用的是我们自己接的模型，换一个模型它选不选得对动作不能保证）。
 
 ## AI 工具
 
