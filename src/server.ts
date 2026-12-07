@@ -615,6 +615,19 @@ function startingPage(socket: net.Socket, request: string) {
 // window (no acde:open: a browser; the call fails; no window's front shows up within 15 s: acdev
 // dev, which runs one window per app) it says so (POST /__teable_host/one-window) and loads
 // itself again: this front then passes page loads on to Teable like any other.
+//
+// An agent's call of one of the app's actions (acde.config.jsonc "actions") while Teable is not
+// running makes the system start it and wait 10 s for a handler: less than Teable takes to start
+// (12 to 20 s), so the pages' own handlers (images/acde.js) come too late and the call fails with
+// no_handler. This window, the app's first, is there within a second or two: it takes the calls
+// at once, answers them when Teable is ready, through the same code (images/acde.js, which it
+// loads for the actions alone), and then opens the Teable window on what the calls made. With a
+// Teable window there it gives the calls back (that window's page answers and shows the result);
+// with none left, in the half minute before it closes, it takes them again.
+const actionNames = [
+  'list_tables', 'create_table', 'add_records', 'update_records', 'find_records', 'add_formula', 'link_tables',
+  'add_rollup', 'import_csv', 'add_kanban', 'open_window', 'sign_up', 'sign_in',
+]
 const hostTitle = (zh: boolean) => (zh ? 'Teable 后台服务' : 'Teable background service')
 
 function hostPage(socket: net.Socket, request: string) {
@@ -647,6 +660,46 @@ try {
   ;[{ window: win }, { open }] = await Promise.all([import('acde:window'), import('acde:open')])
 } catch {
   await oneWindow()
+}
+// Agents' calls, taken before anything else: the system waits 10 s for these handlers.
+const calls = []
+const handled = []
+let actions
+try { ({ actions } = await import('acde:actions')) } catch {}
+const takeCalls = () => {
+  if (!actions || handled.length) return
+  for (const name of ${JSON.stringify(actionNames)}) {
+    try {
+      handled.push(actions.handle(name, (args) => new Promise((resolve) => calls.push({ name, args, resolve, at: Date.now() }))))
+    } catch {}
+  }
+}
+const leaveCalls = () => { for (const off of handled.splice(0)) try { off() } catch {} }
+takeCalls()
+const failed = (message) => ({ error: { code: 'starting', message } })
+// Answers the calls that wait, with the pages' own code; what they would show in a window is
+// left for the Teable window opened next (as the open_window action does).
+let answers
+const answerCalls = async () => {
+  if (!answers) {
+    window.__teableHost = true
+    await new Promise((resolve) => {
+      const script = document.createElement('script')
+      script.src = '/images/acde.js'
+      script.onload = script.onerror = resolve
+      document.head.append(script)
+    })
+    for (let i = 0; i < 100 && !window.__teableActions; i++) await sleep(50)
+    answers = window.__teableActions
+  }
+  while (calls.length) {
+    const call = calls.shift()
+    call.resolve(answers
+      ? await answers.answer(call.name, call.args).catch((error) => failed(String(error)))
+      : failed('Teable has started, but its actions are not ready yet: try again in a few seconds.'))
+  }
+  const url = answers?.shows()
+  if (url) try { localStorage.setItem('teable.acde.next-window', JSON.stringify({ url, at: Date.now() })) } catch {}
 }
 // A small window: it only says that Teable is starting, then that it runs in the background.
 // (Asked for a few times: right after the load the window does not take a size yet.)
@@ -697,9 +750,17 @@ for (;;) {
       await win.close()
       break
     }
+    if (now.ready && calls.length) {
+      await answerCalls()
+      // No Teable window to see the result in (all were closed): one is opened.
+      if (asked && shown && windows === 0 && Date.now() - asked > 3000) await openTeable()
+    }
     if (!asked && now.ready) await openTeable()
+    // The calls go to a Teable window while there is one.
+    if (shown) { if (windows > 0) leaveCalls(); else takeCalls() }
     if (asked && !shown && windows > 0) {
       shown = true
+      leaveCalls()
       document.querySelector('.spinner').hidden = true
       document.querySelector('h1').textContent = text.running
       document.querySelector('p').textContent = text.runningDetail
@@ -708,7 +769,11 @@ for (;;) {
     }
     if (asked && !shown && Date.now() - asked > 15000) await oneWindow()
   }
-  await sleep(asked ? 2000 : 700)
+  // A call cannot wait for ever (a first start sets up the database: up to a minute).
+  while (calls.length && Date.now() - calls[0].at > 120000) {
+    calls.shift().resolve(failed('Teable is still starting: open Teable, wait for its window, then try again.'))
+  }
+  await sleep(calls.length ? 300 : asked ? 2000 : 700)
 }
 </script></body></html>`)
 }

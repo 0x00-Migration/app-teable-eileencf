@@ -2,7 +2,7 @@ diff --git a/apps/nextjs-app/public/images/acde.js b/apps/nextjs-app/public/imag
 new file mode 100644
 --- /dev/null
 +++ b/apps/nextjs-app/public/images/acde.js
-@@ -0,0 +1,732 @@
+@@ -0,0 +1,747 @@
 +// Teable on Dopame OS: the window's menus, the actions agents can ask of the app
 +// (acde.config.jsonc "actions"), and what the Dopame OS version adds to Teable: files and links
 +// opened with Teable, a table made from the clipboard, a view copied as Markdown.
@@ -14,13 +14,19 @@ new file mode 100644
 +  } catch {
 +    return
 +  }
++  // The background-service window (src/server.ts) loads this file too, for the actions alone: an
++  // agent's call that started the app is answered there, before a Teable window exists. There,
++  // nothing here touches the window or the page, and what an action would show in the window is
++  // kept for the Teable window that opens next.
++  const host = window.__teableHost === true
++  let hostShows
 +  // A press that the page cancelled must not move the focus. Browsers leave the focus where it
 +  // is when a pointerdown was cancelled (preventDefault); acde 1.1.1 gives it to the pressed
 +  // element all the same. Teable's menus and selects (Radix) count on the browsers' way: they
 +  // open on pointerdown, cancel it, focus the list they opened and close when focus leaves the
 +  // list, so on Dopame OS a menu opened with the mouse closed 20 ms later. This takes such a
 +  // focus change back before the page hears of it.
-+  {
++  if (!host) {
 +    let pressed, before, undoing = false
 +    const focusable = 'button, a[href], input, select, textarea, [tabindex], [contenteditable=true]'
 +    // On the window, after the page's own handlers: whether they cancelled it is known.
@@ -55,7 +61,7 @@ new file mode 100644
 +    for (const type of ['focus', 'focusin', 'blur', 'focusout']) addEventListener(type, onFocusChange, true)
 +  }
 +  const zh = /^zh/i.test(document.documentElement.lang || navigator.language || '')
-+  window_.setMenus([{
++  if (!host) window_.setMenus([{
 +    id: 'file', label: zh ? '文件' : 'File', items: [
 +      { id: 'new-window', label: zh ? '新窗口' : 'New Window', shortcut: 'ctrl+n', onSelect: () => open('teable', null, { newWindow: true }) },
 +      { type: 'separator' },
@@ -74,7 +80,7 @@ new file mode 100644
 +  // Narrow windows: Teable's space page asks for 288 px of sidebar and 760 px of content
 +  // (1048 px) and cuts off what does not fit. Below that the content may shrink, and the
 +  // list of collaborators beside the projects (also under Settings) gives its room to the projects.
-+  try {
++  if (!host) try {
 +    const style = document.createElement('style')
 +    style.textContent = '@media (max-width: 1047px) {'
 +      + ' .sm\\:min-w-\\[760px\\] { min-width: 0 !important }'
@@ -90,7 +96,7 @@ new file mode 100644
 +  // The window's size is kept across page loads: acdes 0.2.1 gives a window its default size
 +  // (800x600) again on every full page load (signing in, a reload). One size for all windows:
 +  // the one the person chose last, or acde.config.jsonc's "size" until they choose one.
-+  try {
++  if (!host) try {
 +    const key = 'teable.acde.window-size'
 +    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') ?? [960, 600]
 +    // Asked for a few times: right after the load the window does not take a size yet.
@@ -112,7 +118,7 @@ new file mode 100644
 +
 +  // A window opened by the open_window action shows the page it was opened for.
 +  const nextPage = 'teable.acde.next-window'
-+  try {
++  if (!host) try {
 +    const asked = JSON.parse(localStorage.getItem(nextPage) ?? 'null')
 +    if (asked) {
 +      localStorage.removeItem(nextPage)
@@ -124,7 +130,7 @@ new file mode 100644
 +  } catch {}
 +
 +  // Not there on a Dopame OS without agent actions: the menus, files and links work all the same.
-+  try {
++  if (!host) try {
 +    ;({ actions } = await import('acde:actions'))
 +  } catch {}
 +
@@ -263,6 +269,7 @@ new file mode 100644
 +  // Shows a table (and view) in this window without reloading the page.
 +  function show(table, viewId) {
 +    const url = `/base/${table.baseId}/table/${table.id}${viewId ? `/${viewId}` : ''}`
++    if (host) return (hostShows = url)
 +    try { window.next.router.push(url) } catch { location.href = url }
 +    return url
 +  }
@@ -354,7 +361,7 @@ new file mode 100644
 +  // waited for the person to sign in was not acted on: it is imported once they have.
 +  const openedKey = 'teable.acde.opened'
 +  let opened = []
-+  try {
++  if (!host) try {
 +    const left = JSON.parse(localStorage.getItem(openedKey) ?? 'null')
 +    localStorage.removeItem(openedKey)
 +    if (left && Date.now() - left.at < 12000) opened = left.marks
@@ -521,7 +528,7 @@ new file mode 100644
 +
 +  // Files and links arrive as requests: to a window opened for them, or handed on by the
 +  // background-service window that was started for them (src/server.ts).
-+  const waited = importWaiting().catch(told)
++  const waited = host ? Promise.resolve() : importWaiting().catch(told)
 +  listening = performance.now()
 +  async function arrived(request) {
 +    const first = early()
@@ -551,7 +558,7 @@ new file mode 100644
 +    try { window_.requestActivate() } catch {}
 +    await act()
 +  }
-+  window_.on('request', (request) => { arrived(request).catch(told) })
++  if (!host) window_.on('request', (request) => { arrived(request).catch(told) })
 +  // For tests (e2e/new-features.ts) and for debugging from acdev eval.
 +  window.__teableDopame = { newTableFromClipboard, copyViewAsMarkdown, copyLink, openLink, openCopiedLink, rowsOfMarkdown, rowsOfTabs }
 +
@@ -571,7 +578,8 @@ new file mode 100644
 +      throw fail(path === 'signup' ? 'cannot_sign_up' : 'cannot_sign_in', String(message))
 +    }
 +    const user = JSON.parse(text)
-+    setTimeout(() => { location.href = '/space' }, 400)
++    if (host) hostShows = '/space'
++    else setTimeout(() => { location.href = '/space' }, 400)
 +    return { signedIn: user.email, name: user.name, admin: !!user.isAdmin, shown: '/space' }
 +  }
 +
@@ -716,8 +724,12 @@ new file mode 100644
 +      } else {
 +        await api('GET', '/auth/user')
 +      }
-+      localStorage.setItem(nextPage, JSON.stringify({ url, at: Date.now() }))
-+      await open('teable', null, { newWindow: true })
++      // (From the background-service window: the Teable window it opens next shows this page.)
++      if (host) hostShows = url
++      else {
++        localStorage.setItem(nextPage, JSON.stringify({ url, at: Date.now() }))
++        await open('teable', null, { newWindow: true })
++      }
 +      return { opened: true, shows: url, note: 'Both windows show the same data: a change made in one appears in the other without a reload.' }
 +    },
 +
@@ -725,15 +737,18 @@ new file mode 100644
 +    sign_in: (args) => enter('signin', args),
 +  }
 +
-+  for (const [name, handler] of actions ? Object.entries(handlers) : []) {
-+    actions.handle(name, async (args, call) => {
-+      try {
-+        return { ok: true, output: fitted(await handler(checked(name, args ?? {}), call)) }
-+      } catch (error) {
-+        return { error: { code: error.code ?? 'failed', message: String(error.message ?? error) } }
-+      }
-+    })
++  const answer = async (name, args, call) => {
++    try {
++      if (!handlers[name]) throw fail('no_such_action', `Teable has no action named "${name}".`)
++      return { ok: true, output: fitted(await handlers[name](checked(name, args ?? {}), call)) }
++    } catch (error) {
++      return { error: { code: error.code ?? 'failed', message: String(error.message ?? error) } }
++    }
 +  }
++  // The background-service window registered the handlers itself, at once (the system waits 10 s
++  // for them, less than Teable takes to start); it answers through this.
++  if (host) window.__teableActions = { answer, shows: () => hostShows }
++  else for (const name of actions ? Object.keys(handlers) : []) actions.handle(name, (args, call) => answer(name, args, call))
 +})()
 diff --git a/apps/nextjs-app/src/pages/_document.tsx b/apps/nextjs-app/src/pages/_document.tsx
 index f3d5548..8f30d72 100644
