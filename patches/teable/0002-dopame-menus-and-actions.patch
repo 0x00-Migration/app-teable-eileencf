@@ -2,7 +2,7 @@ diff --git a/apps/nextjs-app/public/images/acde.js b/apps/nextjs-app/public/imag
 new file mode 100644
 --- /dev/null
 +++ b/apps/nextjs-app/public/images/acde.js
-@@ -0,0 +1,687 @@
+@@ -0,0 +1,732 @@
 +// Teable on Dopame OS: the window's menus, the actions agents can ask of the app
 +// (acde.config.jsonc "actions"), and what the Dopame OS version adds to Teable: files and links
 +// opened with Teable, a table made from the clipboard, a view copied as Markdown.
@@ -13,6 +13,46 @@ new file mode 100644
 +    ;[{ window: window_ }, { open }] = await Promise.all([import('acde:window'), import('acde:open')])
 +  } catch {
 +    return
++  }
++  // A press that the page cancelled must not move the focus. Browsers leave the focus where it
++  // is when a pointerdown was cancelled (preventDefault); acde 1.1.1 gives it to the pressed
++  // element all the same. Teable's menus and selects (Radix) count on the browsers' way: they
++  // open on pointerdown, cancel it, focus the list they opened and close when focus leaves the
++  // list, so on Dopame OS a menu opened with the mouse closed 20 ms later. This takes such a
++  // focus change back before the page hears of it.
++  {
++    let pressed, before, undoing = false
++    const focusable = 'button, a[href], input, select, textarea, [tabindex], [contenteditable=true]'
++    // On the window, after the page's own handlers: whether they cancelled it is known.
++    addEventListener('pointerdown', (event) => {
++      pressed = before = undefined
++      if (!event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
++      const element = event.target.closest(focusable)
++      if (element) pressed = { element, until: performance.now() + 500 }
++    })
++    const onFocusChange = (event) => {
++      if (undoing) return event.stopImmediatePropagation()
++      if (!pressed || performance.now() > pressed.until) return
++      const leaving = event.type === 'blur' || event.type === 'focusout'
++      if ((leaving ? event.relatedTarget : event.target) !== pressed.element) return
++      event.stopImmediatePropagation()
++      if (leaving) return void (before = event.target)
++      if (pressed.undo) return
++      const { element } = pressed
++      pressed.undo = true
++      queueMicrotask(() => {
++        pressed = undefined
++        if (document.activeElement !== element) return
++        undoing = true
++        try {
++          if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
++          else element.blur()
++        } finally {
++          undoing = false
++        }
++      })
++    }
++    for (const type of ['focus', 'focusin', 'blur', 'focusout']) addEventListener(type, onFocusChange, true)
 +  }
 +  const zh = /^zh/i.test(document.documentElement.lang || navigator.language || '')
 +  window_.setMenus([{
@@ -39,6 +79,11 @@ new file mode 100644
 +    style.textContent = '@media (max-width: 1047px) {'
 +      + ' .sm\\:min-w-\\[760px\\] { min-width: 0 !important }'
 +      + ' .sm\\:min-w-\\[760px\\] .min-w-\\[200px\\].sm\\:flex { display: none !important } }'
++      // Low windows: a menu taller than the room above or below its button (a table's menu is
++      // 390 px; the window opens 600 px high) had its first or last entries outside the window,
++      // out of reach: "Rename" of the fourth table in the list. It takes the room there is and
++      // scrolls.
++      + ' [data-radix-popper-content-wrapper] > [role=menu] { max-height: var(--radix-popper-available-height); overflow-y: auto }'
 +    document.head.append(style)
 +  } catch {}
 +

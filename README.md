@@ -17,9 +17,30 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 - 指定版本：`TEABLE_VERSION=build-<编号> sh install.sh`，编号见 Releases 页面。数据目录被 `build-8` 或更新的版本打开过以后，不能再换回 `build-7` 及更早的版本（那些版本会在启动时报 `apps exists and is not a link`）。
 - 更新：先关掉 Teable 的所有窗口，再运行一遍同一条命令。数据在另一个目录，不受影响。
 - 卸载：`rm -rf ~/.local/share/acde/packages/teable`。要连数据一起删，再删 `~/.local/share/acde/storage/app-teable`。
+- 装自己从源码打的包：`sh install.sh .acde`（不下载，直接装本地打好的包），完整步骤见「从源码打包」一节。
 - 不用脚本：从 Releases 下载 `teable-linux-x64.tar.gz`，解到 `~/.local/share/acde/packages/teable` 即可。CI 每次运行的 Artifacts 里也有同样的包，下载需要登录 GitHub。
 
 **启动时间**（Dopame OS 2026-12-03 镜像、acdes 0.2.1，虚拟机实测）：点开 Teable 先出现一个小窗口（440×260）「Teable 正在启动…」，后端好了以后 Teable 自己的窗口打开，启动窗口随即最小化（它改名叫「Teable 后台服务」，留在程序坞里，原因见「为 Dopame OS 做的适配」）。第一次打开要建库并执行全部迁移，全新安装实测 17 秒；以后再打开 11–13 秒；在窗口里跳转页面不再等待（1 秒内）。
+
+## 从源码打包
+
+仓库里不放构建产物：Teable 构建好的文件（`teable/`）和随包的 PostgreSQL、Redis（`vendor/`）都由脚本现做，所以克隆下来直接 `acdev build` 会报 `no teable (backend.files in acde.config.jsonc)`。在一台干净的 Dopame OS（x86_64）上，从克隆到装好是下面六条命令，不用先装别的东西，也不用 root：
+
+```sh
+git clone --recurse-submodules --shallow-submodules https://github.com/0x00-Migration/app-teable-eileencf.git
+cd app-teable-eileencf
+bun install --frozen-lockfile
+scripts/build-teable.sh
+acdev build
+sh install.sh .acde
+```
+
+- 每条做什么：第 1 条连 Teable 的源码（子模块 `upstream/`）一起拉下来；第 3 条装打包工具自己的依赖；第 4 条下载 PostgreSQL 的现成构建、从源码编译 Redis、给 Teable 打上 `patches/teable/` 里的补丁并按它官方镜像的步骤构建，产物放进 `teable/linux-x64/` 和 `vendor/linux-x64/`；第 5 条把它们和启动脚本打成 `.acde/` 这个包目录；第 6 条把包放进 `~/.local/share/acde/packages/teable`（和「怎么装」的脚本是同一段安装逻辑，只是不下载）。装完从应用启动器打开 Teable；脚本提示注销重登时照做。
+- 用到的工具：git、curl、tar、make、C 编译器、Bun、acdev。Dopame OS 2026-12-03 镜像里都有。Teable 的构建要 Node 24 和 pnpm，而系统自带的是没有 npm 的 Node 26，所以脚本自己下载 Node 24.22.2（校验 SHA-256）和 pnpm 放在仓库的 `.dev/` 里，不动系统。
+- 要联网：GitHub（PostgreSQL 构建、Redis 源码）、nodejs.org、npm 源。在国内可以给 npm 指定镜像：`NPM_REGISTRY=https://registry.npmmirror.com scripts/build-teable.sh`。
+- 耗时和空间（12-06 在 `acdev vm` 里实测，8 核 16 G，下载走办公室网络）：从克隆到 `acdev build` 结束 155–159 秒（连做两次，每次都是删掉目录全新克隆、清掉 pnpm 缓存），其中克隆 17 秒、`scripts/build-teable.sh` 约 130 秒、`acdev build` 8 秒；磁盘多占 4 GB；`sh install.sh .acde` 1 秒。机器慢或网络慢时会长得多（CI 在 GitHub 的机器上、容器里做同样的事，连测试整个流程约 10 分钟）。
+- 中途失败（多半是下载断了）重跑第 4 条即可，已经下好、校验过的文件不会重下。
+- 在 Mac 或别的 Linux 上打 Linux 包：把第 4 条换成 `scripts/build-in-docker.sh`（要 Docker；在 Teable 官方构建镜像 `node:24.22.2-bookworm` 里做同样的事，CI 用的就是它），第 6 条在 Dopame OS 上执行，或者把 `.acde` 打成 `tar -C .acde -czf teable-linux-x64.tar.gz .` 拷过去再 `sh install.sh teable-linux-x64.tar.gz`。
 
 ## 怎么用
 
@@ -48,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 | `patches/teable/0002-dopame-menus-and-actions.patch` | 页面里多引一个脚本 `images/acde.js`，做三件事：给窗口加菜单「文件 › 新窗口（Ctrl+N）/ 关闭窗口」和「表格」（`acde:window` 的 `setMenus`、`acde:open` 的 `newWindow`）；登记总管可以调用的 13 个动作（`acde:actions` 的 `handle`，见下面「总管」一节）；实现原版没有的四项功能（打开文件建表、剪贴板建表、视图复制为 Markdown、表链接，见「新功能」一节；文件和链接由 `acde:window` 的 `request` 事件送来）。在浏览器里打开时这个脚本什么也不做。 |
 | `acde.config.jsonc` | `entry: "/"`：窗口直接打开后端页面。`multiple: true` 加 `capabilities.open: ["teable"]`：允许开多个窗口（核心功能 4，以及下面说的「后台服务窗口 + Teable 窗口」）。`size`：窗口默认 960×600，比系统默认的 800×600 大一点，1280×800 的屏幕也放得下。`actions`：声明总管可以调用的 13 个动作。`backend.lifetime: "app"`：所有窗口共用一个后端。 `mimeTypes`（CSV、TSV、Excel）和 `schemes: ["teable"]`：告诉系统 Teable 能打开这几种文件和 `teable://` 链接（「新功能」1 和 4）。 |
 | 环境配置（都在 `server.ts` 里） | `PUBLIC_ORIGIN=http://acde.local`（窗口的地址）；附件用本地存储；`NEXTJS_DIR` 和多语言文件路径指向包里的位置；`SECRET_KEY` 在第一次启动时随机生成，存在数据目录里。 |
-| `scripts/build-teable.sh` | 按 Teable 官方镜像（`upstream/dockers/teable/Dockerfile`）的步骤构建：安装依赖、构建、删源码、只装生产依赖、生成 Prisma client。不构建插件服务，因为插件不在验收范围内。最后删掉所有 `tsconfig*.json`：Bun 会套用其中的 `paths`，把 `@teable/*` 指回不存在的 TS 源码。 |
+| `scripts/build-teable.sh` | 按 Teable 官方镜像（`upstream/dockers/teable/Dockerfile`）的步骤构建：安装依赖、构建、删源码、只装生产依赖、生成 Prisma client。不构建插件服务，因为插件不在验收范围内。最后删掉所有 `tsconfig*.json`：Bun 会套用其中的 `paths`，把 `@teable/*` 指回不存在的 TS 源码。在干净的 Dopame OS 上也能直接跑：缺 Node 24 和 pnpm 时自己下载到 `.dev/`；打补丁时不让 git 把构建目录当成本仓库的子目录（否则 `git apply` 会不报错地跳过全部补丁，12-06 在虚拟机里从源码打包时查到的），并且每个补丁打完都回查一遍，没打上就停。 |
 | `install.sh` | 一条命令下载、校验、安装；检测到 packages 目录是新建的就提示注销重登。 |
 
 ## 为 Dopame OS 做的适配
@@ -68,6 +89,8 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 | Teable 的空间页（项目列表）按宽屏设计：左侧栏 288 px 加内容区最小 760 px，一共要 1048 px，放不下的部分直接裁掉、不出滚动条；而系统在整页加载（注册或登录后的跳转、刷新）时会把窗口变回 800×600 | 注册完进到空间页，右上角的「Create a project」按钮和列表靠右的列被裁掉一半 | `images/acde.js` 做两件事：① 窗口宽度不到 1048 px 时，允许内容区收窄，并把项目列表右边的协作者栏收起来（协作者在 Settings › Collaborators 里照样能看），把宽度让给项目列表；② 整页加载后把窗口恢复成上次拉成的大小，没拉过就恢复成清单里的 960×600。实测 800×600 和 960×600 两种宽度下空间页都没有被裁掉的内容；表格、看板、回收站、空间设置、管理后台这几页在 800 宽下本来就不裁（表格类内容自己带横向滚动） |
 | 安装包目录在沙箱里是只读的，而 Next.js 要把缩放过的图片存到自己目录下的 `.next/cache` | 全新安装后第一次打开空间页，后端日志里出现两条没处理的异常（`EROFS: read-only file system, mkdir …/.next/cache`）；页面照常显示，进程也没退出 | `src/server.ts`：数据目录里的 `apps/` 原来是指向安装包的一个链接，现在是一个真目录，里面逐项链接到安装包，只有 `apps/nextjs-app/.next/cache` 是数据目录里的真目录，图片缓存写在这里。每次启动按安装包重新对一遍链接，更新安装包后照样生效 |
 | 关应用时沙箱被 SIGKILL（见上），下次启动 PostgreSQL 要先做几秒的恢复 | 启动脚本原来每 0.2 秒试连一次，恢复期间每次都被拒绝，PostgreSQL 各记一条 `FATAL: the database system is not yet accepting connections`（实测一次重开 13 条）。不影响使用，但日志里像是出了错 | `src/server.ts` 先读 PostgreSQL 自己写的状态（`postmaster.pid` 第 8 行，`pg_ctl` 也是读它），到 `ready` 才连 |
+| 窗口默认 600 高（屏幕 1280×800 时最多也就 700 出头），而 Teable 的菜单不限高：表名旁的「…」菜单有 11 项、390 px 高，按钮上方和下方都放不下时，放不下的部分直接伸到窗口外 | 侧栏里第 4 张及以后的表，菜单最上面的「Rename」「Duplicate」在窗口顶端以外，看不到也点不到（实测窗口 620 高、第 4 张表：菜单顶端在窗口上沿以上 59 px） | `images/acde.js` 加一条样式：这类菜单最高只到按钮上方（或下方）实际有的空间（Radix 自己算好的 `--radix-popper-available-height`），放不下的项在菜单里滚动。窗口够高时没有变化。实测加上以后同一个菜单顶端贴着窗口上沿，「Rename」是第一项 |
+| 页面取消了一次鼠标按下（对 `pointerdown` 调 `preventDefault`）时，浏览器不会移动焦点；acde 1.1.1 的引擎照样把焦点给了被按下的元素 | Teable 的下拉菜单和选择框（Radix 组件）都是「按下时打开并取消这次按下，把焦点放进刚打开的列表，焦点离开列表就关」。在 Dopame OS 上用真实的鼠标点，菜单打开约 20 毫秒后自己关掉：左下角用户菜单里点不到「Sign out」，表名旁的「…」菜单、字段类型下拉也一样。用键盘（Enter、方向键）打开不受影响 | `images/acde.js`：记下被取消的那次按下落在哪个元素上，随后 0.5 秒内焦点要是移到这个元素，就在页面的代码听到之前拦下这次焦点事件，并把焦点放回原处。只拦这一种情况，正常的点击、Tab 切换都不经过它。实测修后用户菜单、表菜单、字段类型、筛选和排序里的下拉都能用鼠标点开并选中（见「核心功能怎么验」里的界面走查） |
 | 会话登录时 `~/.local/share/acde/packages` 不存在的话，之后装进去的应用不会被发现 | 第一次装应用的人在启动器里找不到它 | `install.sh` 检测到这种情况就提示注销重登 |
 
 另外：最小化的后台服务窗口不会被系统降速（实测最小化前后接口延迟中位数都是 28 毫秒）。隐藏窗口（`hide()`）在 acdes 0.2.1 上会在屏幕上留一个窗口轮廓，所以用最小化。
@@ -93,12 +116,13 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 2. **建表、字段、筛选排序**：新建空间、数据库，在默认表里加字段 Qty（数字）、Status（单选：Todo / Done）、Due（日期），录 3 条记录。点 Filter 加「Status is Done」，点 Sort 加「Qty 降序」→ 只剩 Status 为 Done 的记录，按 Qty 从大到小排。
 3. **公式、关联、汇总**：加公式字段 Total = `{Qty} * {Price}`；新建表 Customers，在原表加关联字段指向它，并给几条记录选上同一个客户；在 Customers 表加汇总字段 sum(Total) → 汇总等于这几条记录的 Total 之和。改其中一条的 Qty，公式和汇总随即更新。
 4. **两个窗口实时同步**：菜单栏「文件 › 新窗口」（Ctrl+N）开第二个窗口，两个窗口打开同一张表。在一个窗口改单元格、移动看板卡片、加记录，另一个窗口不用刷新就能看到。
-5. **导入 CSV、看板视图**：在数据库侧栏点「Create」→「CSV file」→ 点上传区域，在系统的文件选择框里选一个 CSV 文件 → 核对列名和类型后点「Import」（第一次会弹一个提示，点「Confirm and continue」）→ 生成新表，行数和列名与文件一致。在这张表上新建 Kanban 视图，按单选字段分列（文本列要先在字段设置里转成单选）。
+5. **导入 CSV、看板视图**：在数据库侧栏点「Create」→「CSV file」→ 点上传区域，在系统的文件选择框里选一个 CSV 文件 → 核对列名和类型后点「Import」（第一次会弹一个提示，点「Confirm and continue」）→ 生成新表，行数和列名与文件一致。导入的文字列是文本类型（预览里的类型下拉虽然列出「Single select」，选了也按文本导入，这是 Teable 原版的行为）：在列头上点右键 →「Edit field」→ 类型改成「Single select」→「Save」→「Confirm」，原有的值自动变成选项。然后在这张表上新建 Kanban 视图，按这个单选字段分列。
 
 **自动验证**（脚本在 `e2e/` 和 `scripts/`）：
 
 - `e2e/core-api.ts`：通过 HTTP API 走一遍第 1、2、3、5 条，共 8 项检查。加 `ACDEV_SESSION=vm` 时请求从 `acdev vm` 里 Teable 窗口的页面发出（自动跳过「Teable 后台服务」窗口）。
 - `e2e/realtime-window.ts`：对应第 4 条。开第二个窗口（和菜单「新窗口」同一个调用），两个窗口登录同一账号、打开同一个看板；窗口 1 改卡片名、换列、加记录，检查窗口 2 不刷新就跟着变。对 `acdev vm` 里装好的应用运行：`ACDEV_SESSION=vm bun e2e/realtime-window.ts`。
+- `e2e/ui-walk.ts`：用真实的鼠标和键盘把五条从头到尾做一遍（注册、退出、登录；建空间、数据库、两张表；在网格里打字、用表单加记录；筛选、排序；公式、关联、汇总，改源数据；经系统的文件选择框导入 CSV，把文字列转成单选，建看板；Ctrl+N 开第二个窗口，在里面改卡片、加记录，看第一个窗口跟着变），第一遍 25 步，第二遍 24 步。要点的东西按界面上看得见的文字找，点和敲都是系统级的输入（虚拟机里经 QEMU 送进客户机的鼠标键盘，和人操作走同一条路）；每一步做完后的结果从页面的接口读回来核对（网格是画在画布上的，读不到单元格文字）。每一步记两个时间：整步用时，和最后一次输入到结果出现的时间；后者超过 10 秒、或者页面上出现报错提示，这一步就算不过。第二遍加 `UI_WALK_EMAIL=<第一遍的邮箱>`，用第一遍的账号和数据接着做（先核对第一遍的表和数都还在，新表名字后面带 2）。只有一处不是鼠标键盘做的：开头把窗口调成 1240×620（经 `acde:window`），因为应用的窗口没有可以拖的边。导入用的文件是 `e2e/people.csv`，要先放到被测机器上（默认 `/home/tester/Documents/people.csv`，或用 `UI_WALK_CSV` 指定）。运行方式见脚本开头。
 - `e2e/persist.ts`：写入 200 行和一个附件，之后检查数据和附件都还在。
 - `e2e/new-features.ts`：「新功能」一节的四项，见那一节。
 - `scripts/test-package.sh`：按 Dopame OS 的方式启动打好的包（全新环境变量、数据目录作工作目录、acdev 的 listen 预加载、Bun；没有桌面，所以设 `TEABLE_WINDOWS=one` 走单窗口方式），依次：跑 `core-api`；写数据；像页面加载那样重启后端（引擎要留着，新后端 5 秒内要能应答）并核对数据；像关应用那样 SIGKILL 所有进程，再启动并核对数据。CI 每次推送都跑，Mac 上用 `scripts/test-package-in-docker.sh`。
@@ -113,6 +137,24 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 - 总管动作：13 个动作按「总管」一节的测试数据走了一遍，结果都符合预期（公式 7.5 / 4 / 7，汇总 14.5 → 32，第二个窗口 2 秒内看到新记录，5 种错误输入都返回对应的错误码，400 行的结果被截到 100 行）。
 - 界面导入（这一项是推送前在本地构建的同一份代码上验的，发布包上没有重做）：用真实的鼠标点击走了一遍「Create › CSV file」，系统的文件选择框能弹出，选中 4 行的 CSV 后导入出 4 行，网格视图显示正常。
 - 没有验的：真机（只在虚拟机里测过）；用鼠标键盘把五项功能逐项手点一遍（上面主要是脚本通过窗口里的页面发请求；界面上实际点过的只有启动器、注册表单、导入 CSV 和看板显示）；长时间使用（最长连走过六遍）。
+
+**12-06 实测记录：从源码打的包，用真实的鼠标键盘走查两遍**（`acdev vm`，ISO 装出来的 Dopame OS 2026-12-03、acdes 0.2.1，8 核 16 G，屏幕 1280×800；代码是这次提交的内容）。这一轮照「优秀」的验法做：干净的系统上，装按最终版重新打出的包，核心功能连做两遍，第二遍用第一遍的数据。
+
+- 打包：在虚拟机里删掉旧目录全新克隆，按「从源码打包」的命令逐条执行，全部退出码 0，158 秒（克隆 17 秒，`scripts/build-teable.sh` 约 130 秒，`acdev build` 8 秒）。装进去的页面脚本（`images/acde.js`）与补丁里的那份 SHA-256 相同。
+- 安装：先把虚拟机里原有的 Teable 和它的全部数据删掉（应用目录、数据目录、缓存），再 `sh install.sh .acde`，1 秒装完。在启动器里点开，20.1 秒到注册页（这次连做了三轮全新安装，19.4 / 19.7 / 20.1 秒）。
+- 第一遍 `e2e/ui-walk.ts`（新注册的账号）：25 步全过，共 225 秒。每一步从最后一次点击或按键到结果出现，中位数 0.49 秒，最慢 1.1 秒（改源数据后公式和汇总跟着变）。
+- 第二遍（同一个账号，接着第一遍的数据）：先核对第一遍的三张表都在、数没变（Apple 的 Number 10、Total 20，Ada 的 Spent 34，people 5 行），再把全部步骤重做一遍，新表叫 Customers 2、Orders 2。24 步全过，共 221 秒；最慢的是开头那步核对（2.8 秒，读三张表），其余最慢 1.1 秒。第二个窗口里改卡片名、加记录，第一个窗口约 0.6 秒后显示（0.56 和 0.61 秒），没有重新加载。
+- 两遍期间：没有崩溃、白屏、报错提示，没有一次等待超过 10 秒（脚本对每一次等待都计时，超了就判不过）；后端日志 2369 行，没有 error 级别的记录，没有 `unhandled`、`uncaught`、`EROFS`、`FATAL`，只有「已知问题」里写的那行 `pg_input_is_valid`（每次启动一行）和 4 条 warn。
+- 内存：后端所在的沙箱 879–913 MB，峰值 922 MB，碰到了 921 MB 的限速线：内核做了 716 次回收，回收的是文件缓存，进程因此累计等待 6.7 毫秒，进程自己占用 639 MB，没有进程被结束，各步用时没有变长。界面窗口的沙箱 321–403 MB（峰值 410 MB）。余量和 12-05 记的一样小。
+- 同一个包上再跑原有的三套：`core-api` 全过（最慢的请求 283 毫秒），`realtime-window` 5 项全过（另一个窗口 501–574 毫秒后看到改动），`new-features` 13 项全过。
+- 退出再打开：关掉所有窗口等进程退尽，从启动器打开，11.3 / 11.4 秒（两次）回到原来的页面，仍是登录状态；重开前后从接口读到的账号、空间数、每张表的行数逐项相同。
+- 本机按 CI 的路径（`scripts/build-in-docker.sh` → `acdev build` → `scripts/test-package-in-docker.sh`）重建并测了一遍，通过（`core-api`、`persist`、后端重启、整个应用被结束后重开，数据都在）。
+- 这一轮查出并修掉的问题：
+  - 用真实鼠标点 Teable 的菜单和下拉，打开约 20 毫秒就自己关上（引擎对被取消的鼠标按下仍移动焦点）。以前的测试都是从页面发请求或调动作，没有碰到。见「为 Dopame OS 做的适配」。
+  - 窗口不高时，侧栏里第 4 张表的菜单顶上两项在窗口外。同上，见适配表。
+  - 在仓库目录里直接运行 `scripts/build-teable.sh` 时，两个补丁其实都没打上，也不报错（git 把构建目录当成了本仓库的子目录，跳过了补丁里的路径）。CI 和发布包走的是容器里的另一个目录，不受影响，所以一直没发现；但在 Dopame OS 上照着从源码打出来的包里，两个补丁的内容都没有（菜单、总管动作、四项新功能，以及绕开排版问题的那处修改）。已修，并加了「补丁没打上就停」的检查；修后包里的页面脚本与补丁里的逐字节相同。
+  - 原来的 `scripts/build-teable.sh` 要求机器上有 npm，而 Dopame OS 自带的 Node 没有 npm，脚本一开始就失败。现在自己下载 Node 24 和 pnpm。
+- 没有验的：真机（仍然只在虚拟机里测过）；长时间使用（这一轮连续操作约 10 分钟）；把窗口留在默认的 960×600 走查（脚本把窗口调成了 1240×620，为的是网格的六列都在窗口里）；从 GitHub 上的提交直接克隆打包（这一轮是克隆后把这次改的四个文件盖上去再打的，推送以后要再做一遍）。
 
 **12-05 复查后端日志**（同一台虚拟机，`build-5` 的安装包换上本次提交的 `src/server.ts`）：对照「跑得稳」里「后端日志里没处理的异常」一条，把 `build-5` 全新安装后留下的日志从头查了一遍，发现三类问题并修掉：
 
@@ -197,7 +239,7 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 
 - acdev 1.2.3（后端跑在 Bun 上），Bun 1.4 或更新。Mac 上用 Docker 构建 Linux 版。
 - 拉代码时带上子模块：`git clone --recurse-submodules --shallow-submodules <仓库地址>`
-- 构建后端要用的东西（不进 git）：`scripts/build-teable.sh` 生成本机平台的 `teable/<平台>/` 和 `vendor/<平台>/`（Linux 或 Apple 芯片 Mac）；`scripts/build-in-docker.sh` 在 Mac 上构建 Linux 版。然后 `acdev dev` 开发，`acdev build` 打包。
+- 构建后端要用的东西（不进 git）：`scripts/build-teable.sh` 生成本机平台的 `teable/<平台>/` 和 `vendor/<平台>/`（Linux 或 Apple 芯片 Mac）；`scripts/build-in-docker.sh` 在 Mac 上构建 Linux 版。然后 `acdev dev` 开发，`acdev build` 打包。完整的命令见「从源码打包」。
 - 打包时 `teable/` 和 `vendor/` 下的平台目录都会进包。要出只含 Linux 的包，请在 Linux 上构建（CI 就是这么做的），或者先把 `darwin-arm64` 目录移开。
 - 在数据目录里放一个名为 `debug-front` 的空文件，前端会把每个连接记进系统日志。
 
@@ -205,9 +247,10 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 
 - **程序坞里多一个「Teable 后台服务」**：Dopame OS 给每个窗口的沙箱 1 GiB 内存，Teable 的后端和界面放不进同一个沙箱，所以后端由一个最小化的窗口托管（见「为 Dopame OS 做的适配」）。它在所有 Teable 窗口关掉约半分钟后自己退出。手动关掉它，后端会停，还开着的 Teable 窗口要等约 10 秒（由那个窗口的沙箱重新启动后端）才恢复，期间操作会等待或报一次错；数据不丢。如果系统以后允许应用申请更多内存，或者让后端单独占一个沙箱，这个窗口就可以去掉。
 - **看板超过两列要拉宽窗口**：窗口默认 960×600（清单里的 `size`；从启动器打开时生效，用开发命令 `acdev open` 打开时是系统默认的 800×600）。Teable 只画窗口里看得见的列，窗口不够宽时靠右的列只显示卡片数量，把窗口拉宽即可。拉过一次以后会记住：系统在整页加载（刷新、登录后跳转）时会把窗口变回默认大小，`images/acde.js` 记下你上次拉成的大小并在加载后恢复（实测拉到 1000×560 再刷新，仍是 1000×560）；没拉过的时候恢复成 960×600。页面改不了窗口的位置。
-- **窗口开多了，新窗口会有一部分在屏幕外**：系统把每个新窗口放在上一个的右下方一点，窗口不会自己避开屏幕边缘。Teable 的窗口宽 960，在 1280 宽的屏幕上，桌面上已经有三四个窗口时，新开的 Teable 窗口右边会有几十像素在屏幕外（实测第 4 个窗口超出 80 像素）。应用自己移动不了窗口（`center()` 和带坐标的 `setBounds` 实测都不生效），需要手动拖回来，或者先关掉不用的窗口。用文件、链接打开 Teable 时新开的窗口也是这样。
+- **窗口开多了，新窗口会有一部分在屏幕外**：系统把每个新窗口放在上一个的右下方一点，窗口不会自己避开屏幕边缘。Teable 的窗口宽 960，在 1280 宽的屏幕上，桌面上已经有三四个窗口时，新开的 Teable 窗口右边会有几十像素在屏幕外（实测第 4 个窗口超出 80 像素）。窗口拉大过以后更容易碰到：新窗口沿用记住的大小（实测记住 1240 宽时，Ctrl+N 开出的第二个窗口右边就有一截在屏幕外，表单的「Create」按钮要把窗口拖回来才点得到）。应用自己移动不了窗口（`center()` 和带坐标的 `setBounds` 实测都不生效），需要手动拖回来，或者先关掉不用的窗口。用文件、链接打开 Teable 时新开的窗口也是这样。
 - **多个窗口共用一份登录状态**：所有 Teable 窗口用同一个账号。在一个窗口里注册或登录另一个账号，其他窗口随后的请求会报 401 / 403，这时刷新那个窗口即可。
 - **安装包大**：约 480 MB 下载，解开后 2.1 GB。大头是 Next.js 和后端的依赖，没有做裁剪。
+- **导入时选的「单选」类型不生效**（Teable 原版的行为）：导入预览里每列的类型下拉列出了 Single select、Multiple select、Attachment、User，但这一版 Teable 的导入只认文本、长文本、数字、日期、勾选五种（`upstream/packages/v2/core/src/application/services/ImportTabularTableService.ts` 的 `resolveFieldType`），选了别的一律按文本导入，不报错。导入后在列头右键「Edit field」把类型改成单选即可，原有的值会变成选项。
 - **插件不可用**：没有构建和启动插件服务（插件、AI、自动化不在 SH-009 的验收范围内），图表等插件面板打不开。
 - **acde 引擎的两个排版问题**（不是 Teable 的问题，已有复现页）：`display: table` 的子元素高度为 0，用补丁 0001 绕开了；父元素样式变化后，子孙元素不会重新排版。目前没在 Teable 里看到第二个问题造成的显示错误。
 - **Teable 自身的提示**：第一次打开会弹出「Thank you for using Teable」（只弹一次）。管理员页面顶部会提示开放注册且没开邮件验证，这是原版行为，单机使用可以忽略。

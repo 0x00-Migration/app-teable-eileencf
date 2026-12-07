@@ -10,6 +10,9 @@
 # itself when that folder existed already when the session started; otherwise (the first app
 # installed this way) log out and back in. Then open Teable from the app launcher.
 #
+# A package you built yourself (see "从源码打包" in README.md) is installed the same way, without a
+# download: sh install.sh .acde   (the directory acdev build made, or a teable-linux-x64.tar.gz).
+#
 # Running it again updates Teable. The data (accounts, tables, attachments) lives elsewhere and is
 # kept: in ~/.local/share/acde/storage/app-teable/backend-data on the Dopame OS of 2026-12-03 (see
 # src/server.ts), in ~/.local/share/acde/apps/teable where Dopame keeps that folder on disk.
@@ -19,6 +22,7 @@ set -eu
 repo=0x00-Migration/app-teable-eileencf
 asset=teable-linux-x64.tar.gz
 version=${TEABLE_VERSION:-latest}
+local_package=${1:-}
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) ;;
@@ -66,15 +70,25 @@ mkdir -p "$packages"
 tmp=$(mktemp -d "$packages/.teable-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-echo "Downloading Teable ($version, about 480 MB)"
-download "$base/$asset" "$tmp/$asset"
-download "$base/$asset.sha256" "$tmp/$asset.sha256"
-(cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) || { echo "checksum mismatch: the download is damaged; run again" >&2; exit 1; }
-
-echo "Unpacking"
 mkdir "$tmp/package"
-tar -xzf "$tmp/$asset" -C "$tmp/package"
-[ -f "$tmp/package/package.json" ] || { echo "the download has no package.json; not a Teable package" >&2; exit 1; }
+if [ -d "$local_package" ]; then
+  echo "Copying the package in $local_package"
+  cp -a "$local_package/." "$tmp/package/"
+elif [ -f "$local_package" ]; then
+  echo "Unpacking $local_package"
+  tar -xzf "$local_package" -C "$tmp/package"
+elif [ -n "$local_package" ]; then
+  echo "$local_package: no such package directory or .tar.gz" >&2; exit 1
+else
+  echo "Downloading Teable ($version, about 480 MB)"
+  download "$base/$asset" "$tmp/$asset"
+  download "$base/$asset.sha256" "$tmp/$asset.sha256"
+  (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) || { echo "checksum mismatch: the download is damaged; run again" >&2; exit 1; }
+  echo "Unpacking"
+  tar -xzf "$tmp/$asset" -C "$tmp/package"
+fi
+[ -f "$tmp/package/package.json" ] && grep -q '"teable"' "$tmp/package/package.json" ||
+  { echo "no Teable package there (its package.json is missing or of another app)" >&2; exit 1; }
 
 # Swap the whole directory in, so there is never half a package in place.
 [ -e "$dest" ] && mv "$dest" "$tmp/previous"

@@ -13,6 +13,9 @@
 # delete sources (scripts/post-build-cleanup.mjs), install production dependencies again,
 # generate the Prisma client, then take the same files the image's runner stage takes.
 #
+# Needs git, curl, tar, make and a C compiler (for Redis); on Linux, Node 24 and pnpm are fetched
+# when the machine has none (a clean Dopame OS has what it takes). About 5 GB of disk.
+#
 # Environment:
 #   TEABLE_WORK     scratch directory (default .dev/work-<platform>); kept, so a second run reuses
 #                   the pnpm store
@@ -34,6 +37,9 @@ jobs=$(getconf _NPROCESSORS_ONLN)
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 PNPM_VERSION=12.11.2
+# Teable's own image builds on Node 24 (scripts/build-in-docker.sh uses that image).
+NODE_VERSION=24.22.2
+NODE_SHA256=361718c444e49af2ca5a110c83ba6a8901143f23ab285ebbef0341f391f482a9
 PG_VERSION=15.20.0
 REDIS_VERSION=7.2.17
 REDIS_SHA256=07c679c013fd82513299733bddf91999bbbc830351ec9ea985a533b09a595d76
@@ -63,14 +69,33 @@ build_teable() {
   rm -rf "$src" && mkdir -p "$src"
   # The committed tree only, so local edits in upstream/ never leak into a package.
   git -C "$root/upstream" archive --format=tar HEAD | tar -x -C "$src"
+  # The scratch directory is, by default, inside this repository, and the sources are no
+  # repository of their own. git must not take them for a subdirectory of this one: it would
+  # skip every patch without a word (git apply leaves out paths outside the current directory
+  # of a repository), and the build would ask it for this repository's commit.
+  export GIT_CEILING_DIRECTORIES=$work
   for patch in "$root"/patches/teable/*.patch; do
     [ -e "$patch" ] || continue
     echo "apply $(basename "$patch")"
-    (cd "$src" && git apply --whitespace=nowarn "$patch")
+    (cd "$src" && git apply --whitespace=nowarn "$patch" && git apply --reverse --check "$patch") ||
+      { echo "patch $(basename "$patch") did not apply" >&2; exit 1; }
   done
 
+  # On Linux the build runs on Node 24 with npm. A machine without that gets Node's own build,
+  # kept in the scratch directory: a Dopame OS has a newer Node and no npm.
+  if [ "$platform" = linux-x64 ] && { ! command -v npm >/dev/null ||
+      [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)" != "${NODE_VERSION%%.*}" ]; }; then
+    log "Node $NODE_VERSION"
+    local node=node-v$NODE_VERSION-linux-x64.tar.gz
+    fetch "https://nodejs.org/dist/v$NODE_VERSION/$node" "$downloads/$node" "$NODE_SHA256"
+    rm -rf "$work/node" && mkdir -p "$work/node"
+    tar -xzf "$downloads/$node" -C "$work/node" --strip-components=1
+    export PATH=$work/node/bin:$PATH
+  fi
+  # pnpm goes into the scratch directory too: a global install needs root on most machines.
+  export PATH=$work/tools/bin:$PATH
   if ! command -v pnpm >/dev/null || [ "$(pnpm --version)" != "$PNPM_VERSION" ]; then
-    npm install -g ${NPM_REGISTRY:+--registry="$NPM_REGISTRY"} "pnpm@$PNPM_VERSION"
+    npm install -g --prefix "$work/tools" ${NPM_REGISTRY:+--registry="$NPM_REGISTRY"} "pnpm@$PNPM_VERSION"
   fi
   export HUSKY=0 PNPM_HOME=$work/pnpm-home npm_config_store_dir=$work/pnpm-store
   cd "$src"
