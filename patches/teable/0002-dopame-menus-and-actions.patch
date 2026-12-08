@@ -2,7 +2,7 @@ diff --git a/apps/nextjs-app/public/images/acde.js b/apps/nextjs-app/public/imag
 new file mode 100644
 --- /dev/null
 +++ b/apps/nextjs-app/public/images/acde.js
-@@ -0,0 +1,892 @@
+@@ -0,0 +1,920 @@
 +// Teable on Dopame OS: the window's menus, the actions agents can ask of the app
 +// (acde.config.jsonc "actions"), and what the Dopame OS version adds to Teable: files and links
 +// opened with Teable, a table made from the clipboard or from a file picked in Teable's own list
@@ -21,6 +21,34 @@ new file mode 100644
 +  // kept for the Teable window that opens next.
 +  const host = window.__teableHost === true
 +  let hostShows
++  // A file picked in the system's file dialog has no type on the Dopame OS image of 2026-12-08, which
++  // is based on NixOS: File.type is '' there, also for new File([], 'x.csv') (the system's list of file
++  // types is not where the page looks for it). Teable's import takes a file only if its type is on its
++  // list, so a picked CSV file was refused ("File format is not supported") and the import stayed at
++  // its upload area, while the images before that one took the same file. So a file without a type
++  // says the one its name ends in.
++  if (!host && typeof File === 'function') {
++    const office = 'application/vnd.openxmlformats-officedocument.'
++    const byEnding = {
++      csv: 'text/csv', tsv: 'text/tab-separated-values', xls: 'application/vnd.ms-excel', xlsx: `${office}spreadsheetml.sheet`,
++      docx: `${office}wordprocessingml.document`, pptx: `${office}presentationml.presentation`, pdf: 'application/pdf',
++      txt: 'text/plain', md: 'text/markdown', json: 'application/json', zip: 'application/zip',
++      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
++      mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
++    }
++    const own = Object.getOwnPropertyDescriptor(Blob.prototype, 'type')
++    if (own?.get && own.configurable) {
++      Object.defineProperty(Blob.prototype, 'type', {
++        ...own,
++        get() {
++          const type = own.get.call(this)
++          if (type || !(this instanceof File)) return type
++          const ending = /\.([^.]+)$/.exec(this.name)?.[1].toLowerCase()
++          return (ending && Object.hasOwn(byEnding, ending) && byEnding[ending]) || type
++        },
++      })
++    }
++  }
 +  // A press that the page cancelled must not move the focus. Browsers leave the focus where it
 +  // is when a pointerdown was cancelled (preventDefault); acde 1.1.1 gives it to the pressed
 +  // element all the same. Teable's menus and selects (Radix) count on the browsers' way: they
