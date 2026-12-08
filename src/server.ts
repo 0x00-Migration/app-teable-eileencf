@@ -305,7 +305,15 @@ async function startRedis() {
     const pid = Number(readFileSync(pidFile, 'utf8'))
     if (commandLine(pid).includes(socket)) await stopLeftover(pid, 'Redis', 'SIGTERM')
   }
-  start(redisBin, [
+  // Where the system's loader for such programs is nix-ld (the Dopame image of 2026-12-08), Redis crashes
+  // as it starts in the app's sandbox: SIGSEGV in spt_copyenv, where it rewrites its environment to make
+  // room for a process title. It does so whenever neither LD_LIBRARY_PATH nor NIX_LD_LIBRARY_PATH is in
+  // the environment, and the sandbox has neither. Started through the loader nix-ld hands over to, nix-ld
+  // is not in the way; that is the loader ensureLoader() links on the images that have none, so Redis
+  // starts the same way on both.
+  const libs = systemLibraries()
+  start(libs ? join(libs, 'ld.so') : redisBin, [
+    ...(libs ? [redisBin] : []),
     '--port', '0',
     '--unixsocket', socket,
     '--unixsocketperm', '700',

@@ -117,6 +117,7 @@ async function origin(where: string): Promise<[number, number]> {
   throw new Error(`${where} is not in front on the screen`)
 }
 
+let wheelDown: 'wheel-up' | 'wheel-down' | undefined
 type Event = { type: string; x?: number; y?: number; dx?: number; dy?: number; button?: string; key?: string; text?: string; ms?: number }
 async function input(events: Event[], where = web) {
   if (!qmpPath) {
@@ -140,16 +141,28 @@ async function input(events: Event[], where = web) {
         await Bun.sleep(12)
       }
     } else if (event.type === 'wheel') {
-      // A notch scrolls 15 px on the Dopame OS of 2026-12-03, and the guest's "wheel-up" is the
-      // page's way down (deltaY > 0).
+      // A notch scrolls 15 px. Which of the guest's two wheel buttons is the page's way down (deltaY > 0)
+      // depends on the system: "wheel-up" on the Dopame OS of 2026-12-03 and 12-05, "wheel-down" on that
+      // of 2026-12-08. So the first notch is watched on the page, and turned back.
       const [ox, oy] = await origin(where)
       await qmpMove(ox + event.x!, oy + event.y!)
-      const button = event.dy! > 0 ? 'wheel-up' : 'wheel-down'
-      for (let i = 0; i < Math.max(1, Math.round(Math.abs(event.dy!) / 15)); i++) {
+      const notch = async (button: string) => {
         await qmpEvents([...qmpAt(ox + event.x!, oy + event.y!), { type: 'btn', data: { down: true, button } }])
         await qmpEvents([...qmpAt(ox + event.x!, oy + event.y!), { type: 'btn', data: { down: false, button } }])
         await Bun.sleep(15)
       }
+      if (!wheelDown) {
+        evalIn(`window.__qaWheel = 0; window.addEventListener('wheel', (e) => { window.__qaWheel = e.deltaY }, { capture: true, passive: true, once: true }); true`, where)
+        await notch('wheel-up')
+        await Bun.sleep(150)
+        const seen = evalIn(`window.__qaWheel`, where)
+        if (!seen) throw new Error(`a wheel notch at ${event.x},${event.y} did not reach the page of ${where}`)
+        wheelDown = seen > 0 ? 'wheel-up' : 'wheel-down'
+        await notch('wheel-down')
+        await Bun.sleep(150)
+      }
+      const button = event.dy! > 0 === (wheelDown === 'wheel-up') ? 'wheel-up' : 'wheel-down'
+      for (let i = 0; i < Math.max(1, Math.round(Math.abs(event.dy!) / 15)); i++) await notch(button)
     } else if (event.type === 'wait') await Bun.sleep(event.ms!)
   }
 }

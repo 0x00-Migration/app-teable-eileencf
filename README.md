@@ -16,6 +16,8 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 
 **12-07 晚补充：公开通道的虚拟机镜像换了**。`acdev vm fetch` 现在取到的是 `dopameos-20261205T104051Z-reexported`（12-07 晚上线）。它和上面两个镜像不是一个底子：基于 NixOS（acdes 0.2.1-ces.9、引擎 `acde/1.1.1-ces.3`），系统库不在 `/usr/lib` 这类通常的位置。`build-12` 及更早的包在它上面停在「Teable 正在启动…」，`build-13` 起可以用（12-08 按「怎么装」的命令装发布包实测），改了三处，见「为 Dopame OS 做的适配」表的最后三行；实测见「核心功能怎么验」的「12-07 在基于 NixOS 的镜像上」。这个镜像上有两件事不归应用管，先说在前面：公开发布的 acdev 1.2.3 启动不了它；系统的文件选择框不出现（见「已知问题」第一条，把文件导进 Teable 另有三条路）。
 
+**12-08 补充：评审环境是 CES 版 acdev 和 12-08 的镜像**。主办方 12-08 给每个参赛仓库提了适配的合并请求（本仓库 #1，已合并）：SDK 和 CI 换成 CES 版 acdev `1.2.3-ces.7`，并说明评审用的就是这一版。用它 `acdev vm fetch` 取到的镜像是 `dopameos-20261208-1`（同样基于 NixOS；acdes 0.2.1-ces.12；下载后 SHA-256 与下载站一致）。这个镜像上又有一处不同：沙箱里有了系统自带的加载器（nix-ld），随包的 Redis 经它启动时会崩。**`build-17` 和更早的包在这个镜像上停在「Teable 正在启动…」**（12-08 实测）；本次提交修了这一处，见「为 Dopame OS 做的适配」表里 12-08 镜像那一行，实测见「核心功能怎么验」的「12-08 在评审用的环境上」。
+
 - 脚本做了什么：下载本仓库 CI 构建并测过的最新安装包（GitHub Release 里的 `teable-linux-x64.tar.gz`，约 480 MB；中途断线会接着下，不用重来），校验 SHA-256，再整个放进 `~/.local/share/acde/packages/teable`，这是 Dopame 查找应用的目录。
 - **如果脚本提示「请注销再重新登录」**：说明这台机器上 `~/.local/share/acde/packages` 是刚建的。Dopame 会话只监视登录时就存在的这个目录，所以要注销再登录一次，启动器里才会出现 Teable。以后更新不用再注销。
 - 指定版本：`TEABLE_VERSION=build-<编号> sh install.sh`，编号见 Releases 页面。数据目录被 `build-8` 或更新的版本打开过以后，不能再换回 `build-7` 及更早的版本（那些版本会在启动时报 `apps exists and is not a link`）。
@@ -101,8 +103,9 @@ sh install.sh .acde
 | 总管调用应用的动作时应用没开着，系统会把应用启动起来，但只等 10 秒让它登记处理函数 | Teable 从启动到页面加载完要 12–20 秒，页面登记得太晚：总管的第一次调用返回 `no_handler: teable registered no handler … within 10s`（12-07 实测），要靠总管自己重试 | 最先出现的后台服务窗口一两秒内就在，由它先登记全部 13 个动作并把调用接下；后端好了，它加载页面用的同一份 `images/acde.js`（只取动作那部分，不动窗口和菜单）作答，再打开 Teable 窗口并让它显示动作的结果（新建的表、看板）。Teable 窗口出现后它把登记撤掉，之后的调用照旧由 Teable 窗口的页面作答；Teable 窗口都关了、后台服务还没退出的那半分钟里它再接手。等后端超过 2 分钟就返回 `starting`，说明稍后再试。实测见「总管」一节 |
 | 应用刚装完的头一两秒，系统还没读到它在清单里声明的动作 | 这时调 Teable 的动作，0.15 秒就返回 `no_action: teable declares no action sign_up`（12-07 实测：装完 0 秒和 1.2 秒时各一次，2.4 秒时再调就正常） | 这时调用还没到应用，应用这边处理不了；过两三秒再调一次即可。正常使用碰不到，只有「装完马上让 Agent 操作」才会遇到 |
 | 基于 NixOS 的镜像（12-07 晚公开的 `dopameos-20261205T104051Z-reexported`）上，应用沙箱里的 `/lib64` 是一个指向 `usr/lib64` 的链接，而 `usr/lib64` 不存在。系统的动态加载器（启动预编译程序时先要找到的 `ld-linux-x86-64.so.2`）在 `/run/current-system/sw/share/nix-ld/lib/ld.so` | 随包的 PostgreSQL 和 Redis 是预编译程序，写死了去 `/lib64/ld-linux-x86-64.so.2` 找加载器：第一步 `initdb` 就报 `ENOENT`（没有那个文件），Teable 一直停在「正在启动…」（`build-12` 实测） | `src/server.ts`：引擎启动前检查，`/lib64/ld-linux-x86-64.so.2` 不存在而系统的加载器在，就把沙箱里的 `/lib64` 换成一个目录，里面放一个指向系统加载器的链接，并写一行日志（`no loader at /lib64/ld-linux-x86-64.so.2 in this sandbox: linked it to the system's …`）。沙箱的根目录是应用自己的内存盘，这个改动只在这个沙箱里，关掉应用就没有了，不碰系统。别的镜像上加载器本来就在，这段不执行（12-05 的镜像上实测：日志里这一行出现 0 次，`/lib64` 没有被动过） |
-| 同一个镜像上，C++ 运行库 `libstdc++.so.6` 不在默认的查找路径里，只在 `/run/current-system/sw/share/nix-ld/lib` | Teable 处理图片用的原生模块 sharp 加载失败（`ERR_DLOPEN_FAILED: libstdc++.so.6: cannot open shared object file`），后端起不来 | 只在上一行的情况成立时，给引擎进程的 `LD_LIBRARY_PATH` 加上这个目录；启动 PostgreSQL 和 Redis 时再把它去掉，它们只用包里自带的库 |
-| 同一个镜像上，Prisma（Teable 访问数据库用的库）认不出系统的 OpenSSL 版本，按 1.1 去找它的查询引擎 | 包里只有 OpenSSL 3 的那一份，报 `Prisma Client could not locate the Query Engine for runtime "debian-openssl-1.1.x"`，后端起不来 | 只在上两行的情况成立时，用环境变量 `PRISMA_QUERY_ENGINE_LIBRARY` 直接指到包里 OpenSSL 3 的那份引擎文件（`@prisma/engines` 里的 `libquery_engine-debian-openssl-3.0.x.so.node`） |
+| 同一个镜像上，C++ 运行库 `libstdc++.so.6` 不在默认的查找路径里，只在 `/run/current-system/sw/share/nix-ld/lib` | Teable 处理图片用的原生模块 sharp 加载失败（`ERR_DLOPEN_FAILED: libstdc++.so.6: cannot open shared object file`），后端起不来 | 系统有这个目录时，给引擎进程的 `LD_LIBRARY_PATH` 加上它（原来还要求沙箱里没有加载器；12-08 的镜像有加载器，但这些库仍然不在默认路径上，主办方的合并请求 #1 去掉了这个条件）；启动 PostgreSQL 和 Redis 时再把它去掉，它们只用包里自带的库 |
+| 同一个镜像上，Prisma（Teable 访问数据库用的库）认不出系统的 OpenSSL 版本，按 1.1 去找它的查询引擎 | 包里只有 OpenSSL 3 的那一份，报 `Prisma Client could not locate the Query Engine for runtime "debian-openssl-1.1.x"`，后端起不来 | 条件同上一行，用环境变量 `PRISMA_QUERY_ENGINE_LIBRARY` 直接指到包里 OpenSSL 3 的那份引擎文件（`@prisma/engines` 里的 `libquery_engine-debian-openssl-3.0.x.so.node`） |
+| 12-08 的镜像（`dopameos-20261208-1`，评审环境）上，沙箱里的 `/lib64/ld-linux-x86-64.so.2` 有了，是指向 nix-ld 的链接（NixOS 给预编译程序准备的转接加载器，它再去调系统真正的加载器） | 随包的 Redis 一启动就崩（SIGSEGV，崩在 `spt_copyenv`，Redis 为了改进程标题而重写环境变量的地方），日志里每 10 秒一行 `[teable-host] redis exited (SIGSEGV); stopping`，Teable 一直停在「正在启动…」（`build-17` 实测）。环境变量里既没有 `LD_LIBRARY_PATH` 也没有 `NIX_LD_LIBRARY_PATH` 时必现，沙箱里正好两个都没有；在沙箱外用空环境也能复现，设上其中任何一个、或者直接用系统的加载器启动就正常。PostgreSQL 不受影响 | `src/server.ts`：系统有 nix-ld 的库目录时，Redis 改由系统真正的加载器直接启动（`/run/current-system/sw/share/nix-ld/lib/ld.so <redis-server> …`），不经过 nix-ld。前一个镜像上应用自己建的 `/lib64` 链接指向的也是这个加载器，所以两个镜像上 Redis 的启动方式相同；不是 NixOS 的镜像上没有这个目录，行为不变 |
 
 另外：最小化的后台服务窗口不会被系统降速（实测最小化前后接口延迟中位数都是 28 毫秒）。隐藏窗口（`hide()`）在 acdes 0.2.1 上会在屏幕上留一个窗口轮廓，所以用最小化。
 
@@ -206,7 +209,24 @@ sh install.sh .acde
   - 退出再从启动器打开 11.9 秒，重开前后账号和各表行数相同。
   - 「总管」一节的整套动作（用 `acdev action` 调）、5 种报错、400 行结果的截断都正常。
   - 后端日志 5648 行（三次启动）没有 error 级别的记录；两遍走查后后端沙箱峰值 895 MB、界面窗口的沙箱 401 MB，上限 4 GiB，没有被限速。
-- 没有验的：真机；这个镜像上由总管自己读界面、调动作；在「文件」应用里右键用 Teable 打开（验的是 `acdev open` 命令）；往附件列上传文件。
+- 这个镜像上由总管自己读界面、调动作：12-08 验了，五项都做成，见「总管」一节的「12-08 在基于 NixOS 的镜像上由总管自己做」。
+- 没有验的：真机（12-08 查过，手头没有能连上的 Dopame OS 真机）；在「文件」应用里右键用 Teable 打开（验的是 `acdev open` 命令）；往附件列上传文件。
+
+**12-08 在评审用的环境上**（CES 版 acdev `1.2.3-ces.7`；`acdev vm fetch` 取到的 `dopameos-20261208-1`，acdes 0.2.1-ces.12；全新的虚拟机，8 核 16 GB，屏幕 1280×800）：
+
+- `build-17` 原样：按「怎么装」的命令装好（108 秒），从启动器点开，109 秒后仍停在「Teable 正在启动…」，日志里是 Redis 反复崩溃（原因和处理见「为 Dopame OS 做的适配」表里 12-08 镜像那一行）。这时调动作 `sign_up`，等满 120 秒后返回 `starting`，没有挂住调用方。
+- 改后验的是什么：已装的 `build-17`，把 `backend/src/server.js` 里启动 Redis 的那一处按本次提交手工改成同样的写法（3 行）。不是 CI 打出来的新发布包；发布包出来后要再装一遍确认。
+- 启动：清空数据后从启动器点开，16.5–16.9 秒到注册页（三次）。
+- 走查：`e2e/ui-walk.ts` 第一遍 25 步、第二遍 24 步全过，导入都走 Teable 自己的文件列表（整步 8.1 / 7.7 秒，从点文件到新表出现 3.0 秒）。「最后一次输入到结果出现」中位数 0.54 / 0.61 秒，最慢 3.0 / 3.2 秒，没有一次等待超过 10 秒。
+  - 这个镜像把鼠标滚轮的方向改了（同样的输入，页面收到的滚动量由 +15 变成 −15），走查里「加汇总字段」那一步要先把表单往下滚，第一次因此没过。脚本改成先转一格量出方向再滚，两个镜像上都验过。这是测试脚本的事，和应用无关。
+- 快捷键打开文件列表、子文件夹进出、「上一级」、记住上次的文件夹、TSV 和两张工作表的 Excel 文件：都正常。
+- `e2e/core-api.ts`、`e2e/realtime-window.ts`（另一个窗口 518–533 毫秒后看到改动）、`e2e/new-features.ts` 16 项全过。
+- 退出再从启动器打开：13.3 秒，账号、表和行数都没变。
+- 「总管」一节的整套动作（用 `acdev action` 调）、5 种报错、400 行结果的截断都正常；两个窗口都出现 Eve。
+- 后端日志 4731 行（三次启动）：没有 error 级别的记录，只有 `pg_input_is_valid` 每次启动一行和那几种 warn。内存：后端沙箱峰值 898 MB、窗口沙箱 437 MB，上限 4 GiB，没有被限速。
+- 系统的文件选择框：这个镜像上能弹出来了，输入路径回车后选择框关掉，但选中的文件没有交到页面，Teable 仍停在上传区域（走查前 18 步通过后停在这一步）。见「已知问题」第一条。
+- 同样的改动也手工打进了 12-05 那个基于 NixOS 的镜像上已装的 `build-14`：Redis 经系统的加载器启动，退出再打开 11.4 秒，数据都在。只验了这一点。
+- 没有验的：CI 打出来的新发布包（上面是手工改的已装包）；这个镜像上由总管自己调动作；真机。
 
 **12-05 复查后端日志**（同一台虚拟机，`build-5` 的安装包换上本次提交的 `src/server.ts`）：对照「跑得稳」里「后端日志里没处理的异常」一条，把 `build-5` 全新安装后留下的日志从头查了一遍，发现三类问题并修掉：
 
@@ -308,12 +328,19 @@ sh install.sh .acde
 - **别的文件类型**（12-05 镜像）：点 `cities.tsv` 得到表 cities（2 行）；点两张工作表的 `orders.xlsx` 得到 Orders（3 行）和 Stock 两张表，提示「另有 1 张表来自其他工作表」。
 - 基于 NixOS 的镜像上测完退出 Teable 再从启动器打开：12.7 秒，账号、表和行数都没变。后端日志（4090 行）没有 error 级。内存：基于 NixOS 的镜像上重开后后端沙箱 704 MB、窗口沙箱 197 MB；12-05 镜像上连续跑完两遍走查和三套测试、没有重启，后端沙箱 1159 MB（峰值 1204 MB）、窗口沙箱 295 MB（峰值 438 MB），这两个镜像上沙箱的上限是 4 GiB，没有被限速，没有进程因内存被结束。
 - 推送后在基于 NixOS 的镜像上装 CI 的发布包 `build-13` 又验了一遍：走查两遍（导入都走新列表）、快捷键打开列表、16 项检查全过，见「核心功能怎么验」里「12-07 在基于 NixOS 的镜像上」的 `build-13` 一条。
-- 没有验的：12-03 的镜像；真机；50 MB 以上的文件只看了代码里的限制；文件夹里有几百个文件时列表的速度；U 盘和用户另外授权的文件夹（列表只列「桌面」「文档」「下载」三处）。
+- **12-08 在 2026-12-03 的镜像上补验**（`dopameos-20261203T125313Z`，公开发布的 acdev 1.2.3 起的虚拟机；删掉 Teable 和全部数据后按「怎么装」的命令装发布包 `build-14`，63 秒装完；`build-14` 的应用与 `build-13` 相同，只多了 README 的改动）：
+  - 从启动器点开，18.5 秒到注册页。
+  - 走查：第一遍 25 步全过，导入走新列表（真实键盘按 Ctrl+Shift+F、鼠标点文件，整步 7.4 秒，从点文件到新表出现 2.7 秒）；第二遍 24 步全过，导入走原版的路（系统的文件选择框，整步 15.6 秒）。「最后一次输入到结果出现」中位数 0.51 / 0.63 秒，最慢 2.7 / 3.0 秒，没有一次等待超过 10 秒。
+  - 快捷键打开列表：三个按钮「桌面」「文档」「下载」；「文档」里是文件夹 `reports` 和 `cities.tsv`、`legacy.xls`、`orders.xlsx`、`people.csv`，不显示 `notes.txt`；「下载」「桌面」显示「这里没有 CSV、TSV 或 Excel 文件。」；Esc 关掉，不建表。
+  - 子文件夹和别的文件类型：进 `reports` → `2026`、「上一级」、点 `towns.csv` 得到表 towns（2 行）、再打开停在上次的文件夹；`cities.tsv` 得到 cities（2 行）；`orders.xlsx` 得到 Orders（3 行）和 Stock 两张表。和另外两个镜像上一样。
+  - `e2e/new-features.ts` 16 项、`e2e/core-api.ts`、`e2e/realtime-window.ts` 全过。后端日志 3218 行，没有 error 级别的记录。
+  - 内存：这个镜像的沙箱上限是 1 GiB。跑完上面这些，后端沙箱峰值 921 MB，碰到 921 MB 的限速线 94 次，没有进程被结束；窗口沙箱峰值 424 MB。和这个镜像上以前的情形一样（见「核心功能怎么验」里的内存记录）。
+- 没有验的：真机（12-08 查过，手头没有能连上的 Dopame OS 真机）；50 MB 以上的文件只看了代码里的限制；文件夹里有几百个文件时列表的速度；U 盘和用户另外授权的文件夹（列表只列「桌面」「文档」「下载」三处）。
 
 
 ## 开发
 
-- acdev 1.2.3（后端跑在 Bun 上），Bun 1.4 或更新。Mac 上用 Docker 构建 Linux 版。
+- CES 版 acdev 1.2.3-ces.7（12-08 起仓库里的 SDK 和 CI 都是这一版，评审也用它；安装：`curl -fsSL https://dl.0x00.community/ces/acdev/ces-7/install.sh | sh`。之前用的是公开发布的 acdev 1.2.3，应用的代码两版通用），后端跑在 Bun 上，Bun 1.4 或更新。Mac 上用 Docker 构建 Linux 版。
 - 拉代码时带上子模块：`git clone --recurse-submodules --shallow-submodules <仓库地址>`
 - 构建后端要用的东西（不进 git）：`scripts/build-teable.sh` 生成本机平台的 `teable/<平台>/` 和 `vendor/<平台>/`（Linux 或 Apple 芯片 Mac）；`scripts/build-in-docker.sh` 在 Mac 上构建 Linux 版。然后 `acdev dev` 开发，`acdev build` 打包。完整的命令见「从源码打包」。
 - 打包时 `teable/` 和 `vendor/` 下的平台目录都会进包。要出只含 Linux 的包，请在 Linux 上构建（CI 就是这么做的），或者先把 `darwin-arm64` 目录移开。
@@ -321,7 +348,7 @@ sh install.sh .acde
 
 ## 已知问题
 
-- **基于 NixOS 的镜像（`dopameos-20261205T104051Z-reexported`）上，点「上传」不出文件选择框**（系统的问题，应用里绕不开）：网页点上传区域时，引擎要向系统的 `xdg-desktop-portal` 服务要一个选文件的窗口。这个镜像上该服务起不来：它的单元文件写着 `Requisite=graphical-session.target`，而这个目标在 Dopame 的会话里没有被激活，系统日志里一次开机有近 300 条 `Dependency failed for Portal service`。结果是「Create › CSV file」的对话框里点上传区域没有任何反应（12-07 实测；12-03、12-05 的镜像上选择框正常）。测试时手动把这个服务启动起来，选择框能弹出、也能选中文件，但选中的文件没有交到页面上，可见不只是服务没启动这一处；再往下没有查。在系统修好之前，这个镜像上把文件导进 Teable 有四条路：① 菜单「表格 › 从文件新建表…」（Ctrl+Shift+F），在 Teable 自己的文件列表里点「文档」「下载」「桌面」里的表格文件（「新功能」5，就是为这个情况加的；这个镜像上用真实的鼠标键盘验过）；② 命令 `acdev open teable <文件>`，或在「文件」应用里右键表格文件 →「打开方式…」→ Teable（见「新功能」1；这个镜像上验的是命令这一种）；③ 复制表格内容后点菜单「表格 › 从剪贴板新建表」（「新功能」2）；④ 总管或 Agent 调动作 `import_csv`。这两个问题已经报给平台：[libacde#36](https://github.com/0x00-Community/libacde/issues/36)（沙箱里的加载器，见「为 Dopame OS 做的适配」）和 [libacde#37](https://github.com/0x00-Community/libacde/issues/37)（文件选择框）。往附件列里上传文件用的是同一个选择框，同样受影响（没有单独测）。
+- **基于 NixOS 的镜像（`dopameos-20261205T104051Z-reexported`）上，点「上传」不出文件选择框**（系统的问题，应用里绕不开）：网页点上传区域时，引擎要向系统的 `xdg-desktop-portal` 服务要一个选文件的窗口。这个镜像上该服务起不来：它的单元文件写着 `Requisite=graphical-session.target`，而这个目标在 Dopame 的会话里没有被激活，系统日志里一次开机有近 300 条 `Dependency failed for Portal service`。结果是「Create › CSV file」的对话框里点上传区域没有任何反应（12-07 实测；12-03、12-05 的镜像上选择框正常）。测试时手动把这个服务启动起来，选择框能弹出、也能选中文件，但选中的文件没有交到页面上，可见不只是服务没启动这一处；再往下没有查。**12-08 的镜像（`dopameos-20261208-1`）上**这个服务自己起来了，选择框能弹出，输入路径回车后也关掉，但选中的文件同样没有交到页面，Teable 仍停在上传区域（12-08 实测，系统日志里没有报错）。在系统修好之前，这个镜像上把文件导进 Teable 有四条路：① 菜单「表格 › 从文件新建表…」（Ctrl+Shift+F），在 Teable 自己的文件列表里点「文档」「下载」「桌面」里的表格文件（「新功能」5，就是为这个情况加的；这个镜像上用真实的鼠标键盘验过）；② 命令 `acdev open teable <文件>`，或在「文件」应用里右键表格文件 →「打开方式…」→ Teable（见「新功能」1；这个镜像上验的是命令这一种）；③ 复制表格内容后点菜单「表格 › 从剪贴板新建表」（「新功能」2）；④ 总管或 Agent 调动作 `import_csv`。这两个问题已经报给平台：[libacde#36](https://github.com/0x00-Community/libacde/issues/36)（沙箱里的加载器，见「为 Dopame OS 做的适配」）和 [libacde#37](https://github.com/0x00-Community/libacde/issues/37)（文件选择框）。往附件列里上传文件用的是同一个选择框，同样受影响（没有单独测）。
 - **程序坞里多一个「Teable 后台服务」**：2026-12-03 的 Dopame OS 给每个窗口的沙箱 1 GiB 内存，Teable 的后端和界面放不进同一个沙箱，所以后端由一个最小化的窗口托管（见「为 Dopame OS 做的适配」）。12-05 的镜像把上限放宽到了 4 GiB，但这个做法没有改：改回单窗口要重新验一遍，而且旧镜像上会放不下。它在所有 Teable 窗口关掉约半分钟后自己退出。手动关掉它，后端会停，还开着的 Teable 窗口要等约 10 秒（由那个窗口的沙箱重新启动后端）才恢复，期间操作会等待或报一次错；数据不丢。如果系统以后允许应用申请更多内存，或者让后端单独占一个沙箱，这个窗口就可以去掉。
 - **看板超过两列要拉宽窗口**：窗口默认 960×600（清单里的 `size`；从启动器打开时生效，用开发命令 `acdev open` 打开时是系统默认的 800×600）。Teable 只画窗口里看得见的列，窗口不够宽时靠右的列只显示卡片数量，把窗口拉宽即可。拉过一次以后会记住：系统在整页加载（刷新、登录后跳转）时会把窗口变回默认大小，`images/acde.js` 记下你上次拉成的大小并在加载后恢复（实测拉到 1000×560 再刷新，仍是 1000×560）；没拉过的时候恢复成 960×600。页面改不了窗口的位置。
 - **窗口开多了，新窗口会有一部分在屏幕外**：系统把每个新窗口放在上一个的右下方一点，窗口不会自己避开屏幕边缘。Teable 的窗口宽 960，在 1280 宽的屏幕上，桌面上已经有三四个窗口时，新开的 Teable 窗口右边会有几十像素在屏幕外（实测第 4 个窗口超出 80 像素）。窗口拉大过以后更容易碰到：新窗口沿用记住的大小（实测记住 1240 宽时，Ctrl+N 开出的第二个窗口右边就有一截在屏幕外，表单的「Create」按钮要把窗口拖回来才点得到）。应用自己移动不了窗口（`center()` 和带坐标的 `setBounds` 实测都不生效），需要手动拖回来，或者先关掉不用的窗口。用文件、链接打开 Teable 时新开的窗口也是这样。
@@ -342,7 +369,9 @@ sh install.sh .acde
 - **2026-12-05 的镜像：能。** 12-07 实测，总管读到了侧栏、工具栏按钮、对话框和下拉里的选项，只靠读和点给一个视图加上了筛选条件（见本节末尾的实测）。读不到的是网格里单元格的文字（网格画在画布上，没有对应的控件），所以要读数据、或者一次做很多步时，动作更快也更可靠：同一件事用动作不到 1 秒，靠读和点用了 4 分多钟。
 - **2026-12-03 的镜像：不能。** 系统读页面的工具对 Teable 窗口返回空，提示 `the page of w… runs in another process`（平台方 12-04 的说明：应用跑在独立进程里，总管的屏幕工具只看得到桌面自己的页面）。
 
-真机上没有验过。
+- **基于 NixOS 的镜像（`dopameos-20261205T104051Z-reexported`）：能。** 12-08 实测，总管自己打开 Teable，读到注册表单，填上邮箱和密码、点了注册，没有用动作（见本节末尾的实测）。
+
+真机上没有验过（12-08 查过，手头没有能连上的 Dopame OS 真机）。
 
 | 动作 | 做什么 | 核心功能 |
 |---|---|---|
@@ -494,9 +523,27 @@ open_window     {"table":"People","view":"Nope"}
   - 刚装完、一次都没打开过就调 `sign_up`：头两次（装完 0 秒、1.2 秒）返回 `no_action`，这是系统还没读到新装应用的动作（见「为 Dopame OS 做的适配」最后一行）；2.4 秒时第三次 `ok`（15.9 秒），窗口打开已登录。
   - 上表五种情形重做：`create_table` 12.1 秒、有窗口时 0.3–1.4 秒、`add_kanban` 2.8 秒、同时到的两个调用 10.1 / 9.9 秒，全部 `ok`，窗口显示的页面与上表相同。还没注册时调 `create_table`：15.6 秒后返回 `not_signed_in`，Teable 窗口打开在注册页。
   - 回归：从启动器打开 17.3 秒；`e2e/ui-walk.ts` 25 步和 24 步全过（页面响应最慢 2.8 秒）；`core-api`、`realtime-window`、`new-features` 全过；退出再打开 12.2 秒，数据相同；全部动作和 5 种错误输入与预期一致；后端日志 5527 行，没有 error 级别的记录；后端沙箱峰值 901 MB（上限 4 GiB）。
-- 没有验的：后端启动超过 2 分钟时返回 `starting` 的那条路（没有造出这么慢的启动）；调用在 Teable 窗口正在打开的那两三秒里到达时，结果是对的，但窗口可能不跳到新建的表（按代码推断，没有实测到）。
+- 后端一直起不来时返回 `starting` 的那条路：12-08 碰上了（评审镜像上 `build-17` 的 Redis 崩溃），`sign_up` 等满 120 秒后返回 `starting`。
+- 没有验的：调用在 Teable 窗口正在打开的那两三秒里到达时，结果是对的，但窗口可能不跳到新建的表（按代码推断，没有实测到）。
 
-还没验的：真机；验收环境里总管用的模型（上面用的是我们自己接的模型，换一个模型它选不选得对动作不能保证）。
+**12-08 在基于 NixOS 的镜像上由总管自己做**（`dopameos-20261205T104051Z-reexported`，acdes 0.2.1-ces.9，镜像原样；删掉 Teable 和全部数据后按「怎么装」的命令装 `build-14`，装完不打开 Teable。这台虚拟机的总管原本也没有配模型，一问就报 `No API key found for the selected model`，同样在「设置 › 总管和 Agent › 模型服务」里接了那个 27B 的本地模型）。还是那五段中文，每项一段，不提动作的名字：
+
+| 对总管说的事 | 总管做了什么（系统日志） | 结果 | 用时 |
+|---|---|---|---|
+| 注册账号 boss1208@example.com | 没有用动作：`open_app` 打开 Teable，读窗口（`look_app`），在注册表单里填邮箱和密码、点按钮（`act`） | 窗口进入「All spaces」，回答「注册成功」 | 86 秒 |
+| 建 Orders 表（5 个字段、3 条记录），问 Done 的记录并按 Qty 排 | 先在界面上点了一阵（见下），再查动作清单：`create_table`（`no_such_base`，见下）、`list_tables`、`create_table`、`find_records` | 表、字段、3 条记录都对；回答没有在 270 秒的等待里回来 | 约 7 分半 |
+| 加公式 Total，建 Customers，关联，把 Done 的订单设成 Ada，加汇总 Spent；再把 Apple 的 Qty 改成 10 | `add_formula`、`create_table`、`link_tables`、`update_records`、`add_rollup`、`find_records`、`update_records`、`find_records` | 数据都对；排在上一项后面，回答同样没有在等待里回来 | 这一轮本身不到 2 分钟 |
+| 把一段 CSV 导入成 People 表，建按 Team 分列的看板 | `import_csv`、`add_kanban` | 回答 4 行，看板 3 列 Blue / Green / Red | 39 秒 |
+| 再开一个窗口显示这个看板，加一条记录 Eve | `open_window`、`add_records` | 两个窗口都出现 Eve，先开的窗口没有重新加载 | 50 秒 |
+
+- 共 16 次动作调用，15 次 `ok`（动作本身 0.26–1.4 秒）。做完后从 Teable 窗口的接口把数据读出来核对：Orders 3 行（Apple 的 Qty 10、Total 25，Apple 和 Plum 的客户是 Ada），Customers 里 Ada 的 Spent 32，People 5 行、看板按 Team 分列，两个窗口都显示 Eve。
+- 第二、三项没拿到的回答，做完后另问了一句「Done 的有哪些、按 Qty 排，Ada 的 Spent 是多少，只查不改」：25 秒回答 Apple（10）、Plum（7），Spent 32，用的是两次 `find_records`。
+- **失败的那一次**：第一次 `create_table` 时模型把表名 Orders 也填进了 `base` 参数，动作返回 `no_such_base: No base named "Orders". Bases: none.`；它查了 `list_tables` 后不带 `base` 再调一次，成功（没有数据库时动作会自己建一个）。
+- **第二项为什么慢**：这一次总管先靠读和点做事。注册是这样做成的，建表时却在界面上建了一个叫 Orders 的空间（Teable 里放数据库的那一层；后来的数据库就落在它里面，名字不合适，数据不受影响），之后才改用动作；记录录完后又在界面上点了三分多钟，最后还是用 `find_records` 查的。靠读和点做事慢、也容易点错，是模型自己的选择；动作这一路每次都在 1.4 秒内返回。
+- 这一轮没有碰到「Teable 没开着时调用」：总管是先自己打开了 Teable 再做事的。那条路在这个镜像上是用 `acdev action` 验的（见「核心功能怎么验」里「12-07 在基于 NixOS 的镜像上」的记录）。
+- 后端日志 1748 行，没有 error 级别的记录；后端沙箱峰值 891 MB（上限 4 GiB，没有被限速）。
+
+还没验的：真机（12-08 查过，手头没有能连上的 Dopame OS 真机）；验收环境里总管用的模型（上面用的是我们自己接的模型，换一个模型它选不选得对动作不能保证）。
 
 ## AI 工具
 
