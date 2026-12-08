@@ -19,6 +19,9 @@
 // there.
 // The CSV import picks e2e/people.csv in the system's file dialog: put a copy where the app's
 // machine has it and name it in UI_WALK_CSV (default /home/tester/Documents/people.csv).
+// UI_WALK_IMPORT=list picks it in Teable's own list instead (Table > New Table from File,
+// Ctrl+Shift+F; the file has to be right in Documents), and UI_WALK_IMPORT=open hands it to Teable
+// with acdev open (the app's "open with" handler): for a system whose file dialog does not come up.
 // UI_WALK_SCREEN=<width>x<height> is the guest's screen (default 1280x800).
 // UI_WALK_SHOTS=<dir> keeps a screenshot per step and one at a failure.
 // Each step prints its whole time and the time from its last click or key to the result. The
@@ -413,6 +416,7 @@ const second = !!process.env.UI_WALK_EMAIL
 const email = process.env.UI_WALK_EMAIL ?? `walk${Date.now()}@example.com`
 const password = 'Teable-QA-2026'
 const csv = process.env.UI_WALK_CSV ?? '/home/tester/Documents/people.csv'
+const importVia = process.env.UI_WALK_IMPORT ?? 'dialog'
 // The second pass works on the first one's data: the same account, space and base; its tables
 // get a 2 after their names.
 const S = second ? ' 2' : ''
@@ -593,22 +597,31 @@ await step('change a source number (Apple: 3 to 10): the formula and the rollup 
 
 // ---- 5. import a CSV file, a kanban board stacked by its select field ---------------------------
 let people = ''
-await step('import a CSV file as a new table (the system\'s file dialog)', async () => {
+await step(`import a CSV file as a new table (${{ list: 'Teable\'s own list of the shared folders', open: 'opened with Teable' }[importVia] ?? 'the system\'s file dialog'})`, async () => {
   const before = tables().length
-  await click(sidebarCreate)
-  await click(menuItem('CSV file'))
-  await click('css:[role=dialog] [role=tabpanel] button')
-  // The system's own file dialog (GTK): Ctrl+L takes a path.
-  await Bun.sleep(2500)
-  await key('l', web, ['Control'])
-  await Bun.sleep(600)
-  await type(csv)
-  await Bun.sleep(700)
-  await key('Enter')
-  await locate(inDialog('Import'), { timeout: 15000 })
-  await click(inDialog('Import'))
-  await Bun.sleep(700)
-  if (shows('Confirm and continue')) await click(all('button', 'Confirm and continue'))
+  if (importVia === 'list') {
+    await key('f', web, ['Control', 'Shift'])
+    await click('css:#acde-files [data-root="documents"]')
+    await click(`css:#acde-files [data-file="${csv.replace(/^.*\//, '')}"]`)
+  } else if (importVia === 'open') {
+    // (acdev 1.2.3 prints "answered with null" and exits 1 though the file is opened)
+    Bun.spawnSync([acdev, 'open', 'teable', csv, ...session])
+  } else {
+    await click(sidebarCreate)
+    await click(menuItem('CSV file'))
+    await click('css:[role=dialog] [role=tabpanel] button')
+    // The system's own file dialog (GTK): Ctrl+L takes a path.
+    await Bun.sleep(2500)
+    await key('l', web, ['Control'])
+    await Bun.sleep(600)
+    await type(csv)
+    await Bun.sleep(700)
+    await key('Enter')
+    await locate(inDialog('Import'), { timeout: 15000 })
+    await click(inDialog('Import'))
+    await Bun.sleep(700)
+    if (shows('Confirm and continue')) await click(all('button', 'Confirm and continue'))
+  }
   await waitFor('the imported table', () => tables().length === before + 1, 20000)
   people = tables().at(-1)!.name
 }, () => !dialogOpen() && here()[1] === tableId(people) && records().map((r) => `${r.Name}/${r.Score}/${r.Team}`).join() === 'Alice/90/Red,Bob/75/Blue,Carol/82/Red,Dan/60/Green', 40000)

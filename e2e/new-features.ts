@@ -1,11 +1,12 @@
 // What the Dopame OS version adds to Teable (README "新功能"; the code is images/acde.js, patch
 // 0002): a file opened with Teable becomes a table, a table from the clipboard, the view copied as
-// Markdown, links to a table.
+// Markdown, links to a table, a table from a file picked in Teable's own list of the shared folders.
 //
 //   ACDEV_SESSION=vm TEABLE_TEST_CSV=/home/tester/Documents/people.csv bun e2e/new-features.ts
 //
 // For the installed app on the screen of acdev vm, a Teable window open. TEABLE_TEST_CSV is a CSV
-// file in the guest (first line the column names); without it the file check is skipped. The
+// file in the guest (first line the column names); without it the file checks are skipped, and the
+// one of Teable's own list wants it right in the Documents folder. The
 // script works in the window's page through acdev eval: it signs up an account when nobody is
 // signed in, and calls the same functions the Table menu's items call.
 const acdev = Bun.which('acdev') ?? `${process.env.HOME}/.acdev/bin/acdev`
@@ -128,6 +129,34 @@ if (csvFile) {
   check('file: still one after the windows reload', count() === before + 1, `${count() - before} new`)
 } else {
   console.log('skip file: set TEABLE_TEST_CSV to a CSV file (in the guest for ACDEV_SESSION=vm)')
+}
+
+// 5. a table from a file picked in Teable's own list (Table > New Table from File): the clicks
+// are made in the page; e2e/ui-walk.ts with UI_WALK_IMPORT=list makes them with the mouse.
+if (csvFile && /\/Documents\/[^/]+$/.test(csvFile)) {
+  const file = csvFile.replace(/^.*\//, '')
+  const baseId = (api('GET', '/base/access/all') as any[])[0].id
+  const count = () => (api('GET', `/base/${baseId}/table`) as any[]).filter((t) => t.name === file.replace(/\.[^.]+$/, '')).length
+  const before = count()
+  const ask = () => inWindow(`(window.__picked = undefined, window.__teableDopame.newTableFromFile().then((r) => { window.__picked = r ?? 'nothing' }), true)`)
+  const inList = (selector: string) => `document.querySelector('#acde-files ${selector}')`
+  ask()
+  await until('the list', () => inWindow(`!!${inList('[data-root="documents"]')}`))
+  inWindow(`(${inList('[data-root="documents"]')}.click(), true)`)
+  await until('the file in the list', () => inWindow(`!!${inList(`[data-file=${JSON.stringify(file)}]`)}`))
+  const listed = inWindow(`[...document.querySelectorAll('#acde-files [data-file]')].map((e) => e.dataset.file)`) as string[]
+  check('list: Documents is listed, table files only', listed.includes(file) && listed.every((name) => /\.(csv|tsv|tab|xlsx|xls)$/i.test(name)), listed.join(', '))
+  inWindow(`(${inList(`[data-file=${JSON.stringify(file)}]`)}.click(), true)`)
+  const picked = await until('the picked file imported', () => inWindow(`window.__picked ?? null`), 60000)
+  check('list: the picked file is one new table, shown, with rows', count() === before + 1 && picked.rows > 0 && rowsOf(shown()!).length === picked.rows && !inWindow(`!!document.getElementById('acde-files')`),
+    `table ${picked.table}, ${picked.rows} rows`)
+  ask()
+  await until('the list again', () => inWindow(`!!${inList('[data-cancel]')}`))
+  inWindow(`(${inList('[data-cancel]')}.click(), true)`)
+  const closed = await until('the list closed', () => inWindow(`window.__picked ?? null`))
+  check('list: Cancel makes no table', closed === 'nothing' && count() === before + 1 && !inWindow(`!!document.getElementById('acde-files')`))
+} else {
+  console.log('skip list: set TEABLE_TEST_CSV to a CSV file right in the Documents folder')
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed')

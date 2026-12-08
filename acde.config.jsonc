@@ -40,7 +40,10 @@
   // (desktop, documents, downloads, music, pictures, videos).
   // open: the window's File › New Window opens another window of Teable itself
   // (acde:open with newWindow; patches/teable/0002).
-  "capabilities": { "open": ["teable"] },
+  // fs: Table › New Table from File lists the Documents, Downloads and Desktop folders and reads the
+  // CSV, TSV or Excel file picked there (patches/teable/0002: Teable's own list, for systems whose
+  // file dialog does not come up). Nothing is written to them.
+  "capabilities": { "open": ["teable"], "fs": { "roots": ["documents", "downloads", "desktop"] } },
   // actions: what agents (Dopa, the system's assistant) can ask of Teable; the pages answer them
   // (patches/teable/0002: apps/nextjs-app/public/images/acde.js), as the person signed in in the
   // window. Tables, fields and bases are named by their names.

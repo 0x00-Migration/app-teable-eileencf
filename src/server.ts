@@ -120,10 +120,63 @@ function run(command: string, args: string[], what: string) {
   }
 }
 
+/**
+ * Dopame OS built on NixOS (the 26.11 images, acdes 0.2.1-ces.9): in the app's sandbox /lib64 is a
+ * link to usr/lib64, which is not there, so no program built the usual way starts: its loader is
+ * /lib64/ld-linux-x86-64.so.2, and spawning it fails with ENOENT (the bundled PostgreSQL and Redis).
+ * And the libraries such programs expect of any Linux system (libstdc++.so.6, libgcc_s.so.1 …) are
+ * in no place the loader looks: Teable's native modules (sharp) do not load.
+ * The system keeps a loader and those libraries for programs not built for it (nix-ld) in
+ * SYSTEM_LIBS, which is in the sandbox, and the sandbox's root directory is the app's own (a tmpfs
+ * it may write). So: systemLibraries() says whether this is such a system, ensureLoader() puts the
+ * loader where programs look for it, and the engine is started with SYSTEM_LIBS on its library path.
+ * Prisma, last, decides which of its query engines to load from the OpenSSL it finds in the usual
+ * directories; it finds none there, assumes OpenSSL 1.1 and asks for an engine the package does not
+ * have. The engine is told which file to load (prismaEngine): the one built with Teable, for
+ * OpenSSL 3, which SYSTEM_LIBS has.
+ */
+const SYSTEM_LIBS = '/run/current-system/sw/share/nix-ld/lib'
+const LOADER = '/lib64/ld-linux-x86-64.so.2'
+
+function systemLibraries() {
+  if (process.platform !== 'linux' || process.arch !== 'x64' || !existsSync(join(SYSTEM_LIBS, 'ld.so'))) return
+  // A loader that is there and is not the link made below: the system sees to such programs itself.
+  const loader = lstatSync(LOADER, { throwIfNoEntry: false })
+  if (loader && !(loader.isSymbolicLink() && readlinkSync(LOADER) === join(SYSTEM_LIBS, 'ld.so'))) return
+  return SYSTEM_LIBS
+}
+
+function prismaEngine() {
+  const packages = join(teableRoot, 'node_modules/.pnpm')
+  const engines = existsSync(packages) && readdirSync(packages).find((name) => name.startsWith('@prisma+engines@'))
+  const file = engines && join(packages, engines, 'node_modules/@prisma/engines/libquery_engine-debian-openssl-3.0.x.so.node')
+  return file && existsSync(file) ? file : undefined
+}
+
+function ensureLoader() {
+  const libs = systemLibraries()
+  if (!libs || existsSync(LOADER)) return
+  try {
+    if (lstatSync('/lib64', { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync('/lib64')
+    mkdirSync('/lib64', { recursive: true })
+    symlinkSync(join(libs, 'ld.so'), LOADER)
+    log(`no loader at ${LOADER} in this sandbox: linked it to the system's (${join(libs, 'ld.so')})`)
+  } catch (error) {
+    log(`no loader at ${LOADER}, and it could not be put there (${error}): the bundled PostgreSQL and Redis will not start`)
+  }
+}
+
 function pgEnv() {
   // The PostgreSQL build looks for its libraries and share files relative to its own bin/, so
-  // only the locale needs pinning: initdb refuses a locale the system lacks.
-  return { ...process.env, LC_ALL: 'C', LANG: 'C' }
+  // only the locale needs pinning: initdb refuses a locale the system lacks. The system's
+  // libraries the engine was given (see systemLibraries) are not for them: they bring their own.
+  const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: 'C', LANG: 'C' }
+  if (env.TEABLE_SYSTEM_LIBS) {
+    const rest = (env.LD_LIBRARY_PATH ?? '').split(':').filter((dir) => dir && dir !== env.TEABLE_SYSTEM_LIBS)
+    if (rest.length) env.LD_LIBRARY_PATH = rest.join(':')
+    else delete env.LD_LIBRARY_PATH
+  }
+  return env
 }
 
 function start(command: string, args: string[], name: string) {
@@ -425,6 +478,7 @@ async function engine() {
   ensureDir(appData)
   ensureDir(sockets)
   ensureDir(shared)
+  ensureLoader()
   if (process.env.TEABLE_ROLE === 'engine') {
     if (!(await listenOn(engineSocket))) {
       log('another engine runs: leaving')
@@ -533,6 +587,8 @@ async function ensureEngine() {
   ensureDir(appData)
   // Its log is a file: the engine outlives the front, and with it the front's output.
   const out = openSync(logFile, 'a', 0o600)
+  const libs = systemLibraries()
+  const engineFile = libs && prismaEngine()
   // Memory is tight (the whole app has 1 GiB on Dopame OS, and ~/.bun is in memory there):
   // --smol has the garbage collector keep the heap smaller; --no-install keeps Bun from fetching
   // packages it cannot resolve into ~/.bun (Next.js's optional ones: 250 MB on a first start, which
@@ -556,6 +612,11 @@ async function ensureEngine() {
       // and 584 MB. The rounds took as long either way (86 s and 84 s): the time goes to the
       // database, not to JavaScript.
       BUN_JSC_useJIT: 'false',
+      ...(libs && {
+        TEABLE_SYSTEM_LIBS: libs,
+        LD_LIBRARY_PATH: [process.env.LD_LIBRARY_PATH, libs].filter(Boolean).join(':'),
+        ...(engineFile && { PRISMA_QUERY_ENGINE_LIBRARY: engineFile }),
+      }),
     },
     cwd: appData,
   })

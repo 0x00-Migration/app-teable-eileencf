@@ -2,10 +2,11 @@ diff --git a/apps/nextjs-app/public/images/acde.js b/apps/nextjs-app/public/imag
 new file mode 100644
 --- /dev/null
 +++ b/apps/nextjs-app/public/images/acde.js
-@@ -0,0 +1,747 @@
+@@ -0,0 +1,892 @@
 +// Teable on Dopame OS: the window's menus, the actions agents can ask of the app
 +// (acde.config.jsonc "actions"), and what the Dopame OS version adds to Teable: files and links
-+// opened with Teable, a table made from the clipboard, a view copied as Markdown.
++// opened with Teable, a table made from the clipboard or from a file picked in Teable's own list
++// of the shared folders, a view copied as Markdown.
 +// Loaded by every page; does nothing in a browser.
 +(async () => {
 +  let window_, open, actions
@@ -69,6 +70,7 @@ new file mode 100644
 +    ],
 +  }, {
 +    id: 'table', label: zh ? '表格' : 'Table', items: [
++      { id: 'from-file', label: zh ? '从文件新建表…' : 'New Table from File…', shortcut: 'ctrl+shift+f', onSelect: () => newTableFromFile() },
 +      { id: 'from-clipboard', label: zh ? '从剪贴板新建表' : 'New Table from Clipboard', shortcut: 'ctrl+shift+v', onSelect: () => newTableFromClipboard() },
 +      { type: 'separator' },
 +      { id: 'copy-markdown', label: zh ? '把当前视图复制为 Markdown' : 'Copy View as Markdown', shortcut: 'ctrl+shift+c', onSelect: () => copyViewAsMarkdown() },
@@ -469,6 +471,149 @@ new file mode 100644
 +    }
 +  }
 +
++  // New feature 5: a table from a file picked in Teable's own list of the Documents, Downloads and
++  // Desktop folders (acde:fs; acde.config.jsonc names the three). It does not go through the
++  // system's file dialog, which does not come up on every Dopame OS (the NixOS-based image of
++  // 2026-12-07: a file input opens nothing there), and it is Teable's import in two clicks.
++  const tabular = /\.(csv|tsv|tab|xlsx|xls)$/i
++  const pickedAt = 'teable.acde.files-at'
++  async function newTableFromFile() {
++    let fs
++    try {
++      ;({ fs } = await import('acde:fs'))
++    } catch {
++      return notice(zh ? '这个系统没有让 Teable 列出文件夹的接口：请在「文件」应用里用 Teable 打开表格文件。' : 'This system has no way for Teable to list folders: open the file with Teable from the Files app.', 9000)
++    }
++    try {
++      const roots = (await fs.roots()).filter((root) => root.source === 'place' && root.mode !== 'unavailable')
++      if (!roots.length) return notice(zh ? 'Teable 读不到「文档」「下载」「桌面」这几个文件夹。' : 'Teable cannot read the Documents, Downloads and Desktop folders.', 9000)
++      const picked = await pickFile(fs, roots)
++      if (!picked) return
++      if (picked.size > 50 * 1024 * 1024) return notice(zh ? `${picked.name} 超过 50 MB，太大了。` : `${picked.name} is over 50 MB: too large.`, 9000)
++      notice(zh ? `正在读取 ${picked.name}…` : `Reading ${picked.name}…`, 0)
++      const { data } = await fs.readBytes(picked.root, picked.path)
++      return await importOpened(new File([data], picked.name, { lastModified: picked.modifiedMs }))
++    } catch (error) {
++      told(error)
++    }
++  }
++  // The list: a folder's subfolders and its CSV, TSV and Excel files. Resolves with the file
++  // picked ({root, path, name, size, modifiedMs}), or with nothing when the person closes it.
++  function pickFile(fs, roots) {
++    return new Promise((resolve) => {
++      document.getElementById('acde-files')?.remove()
++      const make = (tag, style, text) => {
++        const node = document.createElement(tag)
++        if (style) node.style.cssText = style
++        if (text !== undefined) node.textContent = text
++        return node
++      }
++      const plainButton = 'border:0;background:none;font:inherit;color:inherit;cursor:pointer;text-align:left;'
++      const veil = make('div', 'position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;'
++        + 'background:rgba(0,0,0,.35);pointer-events:auto;font:14px/1.4 system-ui,sans-serif;color:#111827')
++      veil.id = 'acde-files'
++      const box = make('div', 'display:flex;flex-direction:column;width:min(560px,92vw);height:min(440px,86vh);overflow:hidden;'
++        + 'background:#fff;border-radius:12px;box-shadow:0 12px 48px rgba(0,0,0,.3)')
++      box.setAttribute('role', 'dialog')
++      box.setAttribute('aria-modal', 'true')
++      box.setAttribute('aria-label', zh ? '从文件新建表' : 'New Table from File')
++      const head = make('div', 'display:flex;align-items:center;gap:8px;padding:14px 16px 8px')
++      head.append(make('div', 'flex:1;font-weight:600;font-size:16px', zh ? '从文件新建表' : 'New Table from File'))
++      const tabs = make('div', 'display:flex;gap:6px;padding:0 16px 8px')
++      const where = make('div', 'display:flex;align-items:center;gap:8px;padding:6px 16px;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb;background:#f9fafb;color:#4b5563;min-height:36px')
++      const list = make('div', 'flex:1;overflow-y:auto;padding:4px 8px')
++      const foot = make('div', 'display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:13px')
++      foot.append(make('div', 'flex:1', zh ? '点一个 CSV、TSV 或 Excel 文件，它就成为一张新表。' : 'Click a CSV, TSV or Excel file: it becomes a new table.'))
++      const cancel = make('button', plainButton + 'padding:6px 14px;border:1px solid #d1d5db;border-radius:6px;color:#111827', zh ? '取消' : 'Cancel')
++      cancel.dataset.cancel = ''
++      foot.append(cancel)
++      box.append(head, tabs, where, list, foot)
++      veil.append(box)
++
++      let root = roots.find((item) => item.place === 'documents') ?? roots[0]
++      let path = ''
++      try {
++        const last = JSON.parse(localStorage.getItem(pickedAt) ?? 'null')
++        const found = roots.find((item) => item.id === last?.root)
++        if (found) { root = found; path = String(last.path ?? '') }
++      } catch {}
++      const done = (picked) => {
++        removeEventListener('keydown', onKey, true)
++        veil.remove()
++        if (picked) try { localStorage.setItem(pickedAt, JSON.stringify({ root: root.id, path })) } catch {}
++        resolve(picked)
++      }
++      const onKey = (event) => {
++        if (event.key !== 'Escape') return
++        event.stopPropagation()
++        event.preventDefault()
++        done()
++      }
++      addEventListener('keydown', onKey, true)
++      veil.addEventListener('mousedown', (event) => { if (event.target === veil) done() })
++      cancel.addEventListener('click', () => done())
++
++      const size = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
++      const row = (label, detail, onClick) => {
++        const button = make('button', plainButton + 'display:flex;gap:12px;width:100%;padding:8px 10px;border-radius:6px')
++        button.append(make('span', 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', label), make('span', 'color:#6b7280;white-space:nowrap', detail))
++        button.addEventListener('mouseenter', () => { button.style.background = '#f3f4f6' })
++        button.addEventListener('mouseleave', () => { button.style.background = 'none' })
++        button.addEventListener('click', onClick)
++        return button
++      }
++      let asked = 0
++      async function render() {
++        const mine = ++asked
++        tabs.replaceChildren(...roots.map((item) => {
++          const tab = make('button', plainButton + `padding:5px 12px;border-radius:999px;${item === root ? 'background:#111827;color:#fff' : 'background:#f3f4f6'}`, item.label)
++          tab.dataset.root = item.place ?? item.id
++          tab.addEventListener('click', () => { root = item; path = ''; render() })
++          return tab
++        }))
++        where.replaceChildren(make('div', 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', [root.label, ...path.split('/').filter(Boolean)].join(' / ')))
++        if (path) {
++          const up = make('button', plainButton + 'padding:3px 10px;border:1px solid #d1d5db;border-radius:6px;background:#fff', zh ? '上一级' : 'Up')
++          up.dataset.up = ''
++          up.addEventListener('click', () => { path = path.split('/').slice(0, -1).join('/'); render() })
++          where.append(up)
++        }
++        list.replaceChildren(make('div', 'padding:16px 10px;color:#6b7280', zh ? '正在读取…' : 'Reading…'))
++        let entries
++        try {
++          ;({ entries } = await fs.list(root.id, path))
++        } catch (error) {
++          if (mine !== asked) return
++          // A folder remembered from last time that is gone: back to the top of the place.
++          if (path) { path = ''; return render() }
++          return list.replaceChildren(make('div', 'padding:16px 10px;color:#b91c1c', `${zh ? '读不了这个文件夹' : 'Cannot read this folder'}: ${error?.message ?? error}`))
++        }
++        if (mine !== asked) return
++        const byName = (a, b) => a.name.localeCompare(b.name)
++        const folders = entries.filter((entry) => entry.kind === 'directory' && !entry.name.startsWith('.')).sort(byName)
++        const files = entries.filter((entry) => entry.kind !== 'directory' && tabular.test(entry.name)).sort(byName)
++        const rows = [
++          ...folders.map((entry) => {
++            const item = row(`▸ ${entry.name}`, zh ? '文件夹' : 'Folder', () => { path = path ? `${path}/${entry.name}` : entry.name; render() })
++            item.dataset.folder = entry.name
++            return item
++          }),
++          ...files.map((entry) => {
++            const item = row(entry.name, `${size(entry.size)} · ${new Date(entry.modifiedMs).toLocaleDateString()}`,
++              () => done({ root: root.id, path: path ? `${path}/${entry.name}` : entry.name, name: entry.name, size: entry.size, modifiedMs: entry.modifiedMs }))
++            item.dataset.file = entry.name
++            return item
++          }),
++        ]
++        if (!rows.length) rows.push(make('div', 'padding:16px 10px;color:#6b7280', zh ? '这里没有 CSV、TSV 或 Excel 文件。' : 'No CSV, TSV or Excel files here.'))
++        list.replaceChildren(...rows)
++        list.querySelector('button')?.focus()
++      }
++      document.body.append(veil)
++      render()
++    })
++  }
++
 +  // New feature 3: the view open here (its filter, sort and visible fields) on the clipboard as a
 +  // Markdown table, for a document, a note or an agent.
 +  async function copyViewAsMarkdown() {
@@ -560,7 +705,7 @@ new file mode 100644
 +  }
 +  if (!host) window_.on('request', (request) => { arrived(request).catch(told) })
 +  // For tests (e2e/new-features.ts) and for debugging from acdev eval.
-+  window.__teableDopame = { newTableFromClipboard, copyViewAsMarkdown, copyLink, openLink, openCopiedLink, rowsOfMarkdown, rowsOfTabs }
++  window.__teableDopame = { newTableFromFile, newTableFromClipboard, copyViewAsMarkdown, copyLink, openLink, openCopiedLink, rowsOfMarkdown, rowsOfTabs }
 +
 +  // Conditions, all of which must hold, as Teable's filter.
 +  const filterOf = (fields, where) => JSON.stringify({

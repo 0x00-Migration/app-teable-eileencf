@@ -14,6 +14,8 @@ curl -fsSL https://raw.githubusercontent.com/0x00-Migration/app-teable-eileencf/
 
 **在哪个系统上测的**：以 Dopame OS 公开下载通道的最新镜像为准，写这段时是 `dopameos-20261205T020004Z`（2026-12-05 构建，`acdev vm fetch` 默认取到的就是它；acdes 0.2.1_ces.7、引擎 `acde/1.1.1-ces.2`）。更早的 2026-12-03 镜像（acdes 0.2.1）上也完整测过，同一个安装包两个都能用。下面每条实测记录都写明了当时用的镜像；两个镜像上表现不同的只有两处，数据目录的位置和应用沙箱的内存上限，见「为 Dopame OS 做的适配」开头。
 
+**12-07 晚补充：公开通道的虚拟机镜像换了**。`acdev vm fetch` 现在取到的是 `dopameos-20261205T104051Z-reexported`（12-07 晚上线）。它和上面两个镜像不是一个底子：基于 NixOS（acdes 0.2.1-ces.9、引擎 `acde/1.1.1-ces.3`），系统库不在 `/usr/lib` 这类通常的位置。`build-12` 及更早的包在它上面停在「Teable 正在启动…」，之后的版本可以用，改了三处，见「为 Dopame OS 做的适配」表的最后三行；实测见「核心功能怎么验」的「12-07 在基于 NixOS 的镜像上」。这个镜像上有两件事不归应用管，先说在前面：公开发布的 acdev 1.2.3 启动不了它；系统的文件选择框不出现（见「已知问题」第一条，把文件导进 Teable 另有三条路）。
+
 - 脚本做了什么：下载本仓库 CI 构建并测过的最新安装包（GitHub Release 里的 `teable-linux-x64.tar.gz`，约 480 MB；中途断线会接着下，不用重来），校验 SHA-256，再整个放进 `~/.local/share/acde/packages/teable`，这是 Dopame 查找应用的目录。
 - **如果脚本提示「请注销再重新登录」**：说明这台机器上 `~/.local/share/acde/packages` 是刚建的。Dopame 会话只监视登录时就存在的这个目录，所以要注销再登录一次，启动器里才会出现 Teable。以后更新不用再注销。
 - 指定版本：`TEABLE_VERSION=build-<编号> sh install.sh`，编号见 Releases 页面。数据目录被 `build-8` 或更新的版本打开过以后，不能再换回 `build-7` 及更早的版本（那些版本会在启动时报 `apps exists and is not a link`）。
@@ -51,7 +53,7 @@ sh install.sh .acde
 3. **再开一个窗口**：菜单栏「文件 › 新窗口」（Ctrl+N）。两个窗口看的是同一份数据，一边改，另一边实时更新。
 4. **退出**：关掉所有 Teable 窗口就行。约半分钟后后端自己停下，程序坞里的「Teable 后台服务」也跟着消失。这半分钟内再打开 Teable 不用等启动。不要手动关「Teable 后台服务」这个窗口：关掉它后端就停了，还开着的 Teable 窗口要等约 10 秒才恢复。
 5. 数据只存在这台机器上，不联网也能用。附件存本地。
-6. **Dopame OS 版新加的功能**（用文件管理器里的表格文件直接建表、从剪贴板建表、把视图复制成 Markdown、表链接）见下面的「新功能」一节。
+6. **Dopame OS 版新加的功能**（用文件管理器里的表格文件直接建表、从剪贴板建表、把视图复制成 Markdown、表链接、在 Teable 自己的文件列表里选文件建表）见下面的「新功能」一节。
 
 ## 原项目
 
@@ -68,8 +70,8 @@ sh install.sh .acde
 | `src/server.ts`（新的后端入口） | 拉起随包的 PostgreSQL 和 Redis，跑数据库迁移，再加载 Teable 自己的 NestJS 后端（Next.js 前端挂在 Nest 里，页面和 API 都从这里出）。在 Dopame 上拆成「前端转发」和「引擎」两个进程，原因见下一节。 启动 Teable 时带着的文件或链接先到后台服务窗口，由它转交给随后打开的 Teable 窗口。总管在 Teable 没开着时调用的动作也先由后台服务窗口接下，后端好了就作答（见「为 Dopame OS 做的适配」最后一行）。 |
 | `src/backend/migrate.ts` | 用 `pg` 按 Prisma 的方式执行 meta 库和 data 库两套迁移，并写同样的 `_prisma_migrations` 记录，所以 `prisma migrate status` 照样能读。这样包里不用带 Prisma CLI 和 schema engine。 |
 | `patches/teable/0001-scroll-area-without-display-table.patch` | acde 1.2.3 的排版引擎有个问题：`display: table` 里的子元素高度会算成 0。Radix ScrollArea 正好这样包内容，结果整页空白。补丁让它的内层改用 `display: block`，外观不变。 |
-| `patches/teable/0002-dopame-menus-and-actions.patch` | 页面里多引一个脚本 `images/acde.js`，做三件事：给窗口加菜单「文件 › 新窗口（Ctrl+N）/ 关闭窗口」和「表格」（`acde:window` 的 `setMenus`、`acde:open` 的 `newWindow`）；登记总管可以调用的 13 个动作（`acde:actions` 的 `handle`，见下面「总管」一节）；实现原版没有的四项功能（打开文件建表、剪贴板建表、视图复制为 Markdown、表链接，见「新功能」一节；文件和链接由 `acde:window` 的 `request` 事件送来）。在浏览器里打开时这个脚本什么也不做。 |
-| `acde.config.jsonc` | `entry: "/"`：窗口直接打开后端页面。`multiple: true` 加 `capabilities.open: ["teable"]`：允许开多个窗口（核心功能 4，以及下面说的「后台服务窗口 + Teable 窗口」）。`size`：窗口默认 960×600，比系统默认的 800×600 大一点，1280×800 的屏幕也放得下。`actions`：声明总管可以调用的 13 个动作。`backend.lifetime: "app"`：所有窗口共用一个后端。 `mimeTypes`（CSV、TSV、Excel）和 `schemes: ["teable"]`：告诉系统 Teable 能打开这几种文件和 `teable://` 链接（「新功能」1 和 4）。 |
+| `patches/teable/0002-dopame-menus-and-actions.patch` | 页面里多引一个脚本 `images/acde.js`，做三件事：给窗口加菜单「文件 › 新窗口（Ctrl+N）/ 关闭窗口」和「表格」（`acde:window` 的 `setMenus`、`acde:open` 的 `newWindow`）；登记总管可以调用的 13 个动作（`acde:actions` 的 `handle`，见下面「总管」一节）；实现原版没有的五项功能（打开文件建表、剪贴板建表、视图复制为 Markdown、表链接、从文件新建表，见「新功能」一节；文件和链接由 `acde:window` 的 `request` 事件送来，文件列表用 `acde:fs` 的 `roots`、`list`、`readBytes`）。在浏览器里打开时这个脚本什么也不做。 |
+| `acde.config.jsonc` | `entry: "/"`：窗口直接打开后端页面。`multiple: true` 加 `capabilities.open: ["teable"]`：允许开多个窗口（核心功能 4，以及下面说的「后台服务窗口 + Teable 窗口」）。`size`：窗口默认 960×600，比系统默认的 800×600 大一点，1280×800 的屏幕也放得下。`actions`：声明总管可以调用的 13 个动作。`backend.lifetime: "app"`：所有窗口共用一个后端。 `mimeTypes`（CSV、TSV、Excel）和 `schemes: ["teable"]`：告诉系统 Teable 能打开这几种文件和 `teable://` 链接（「新功能」1 和 4）。`capabilities.fs.roots: ["documents", "downloads", "desktop"]`：允许 Teable 列出并读取「文档」「下载」「桌面」三个文件夹（「新功能」5；只读不写）。 |
 | 环境配置（都在 `server.ts` 里） | `PUBLIC_ORIGIN=http://acde.local`（窗口的地址）；附件用本地存储；`NEXTJS_DIR` 和多语言文件路径指向包里的位置；`SECRET_KEY` 在第一次启动时随机生成，存在数据目录里。 |
 | `scripts/build-teable.sh` | 按 Teable 官方镜像（`upstream/dockers/teable/Dockerfile`）的步骤构建：安装依赖、构建、删源码、只装生产依赖、生成 Prisma client。不构建插件服务，因为插件不在验收范围内。最后删掉所有 `tsconfig*.json`：Bun 会套用其中的 `paths`，把 `@teable/*` 指回不存在的 TS 源码。在干净的 Dopame OS 上也能直接跑：缺 Node 24 和 pnpm 时自己下载到 `.dev/`；打补丁时不让 git 把构建目录当成本仓库的子目录（否则 `git apply` 会不报错地跳过全部补丁，12-06 在虚拟机里从源码打包时查到的），并且每个补丁打完都回查一遍，没打上就停。 |
 | `install.sh` | 一条命令下载、校验、安装；检测到 packages 目录是新建的就提示注销重登。 |
@@ -98,6 +100,9 @@ sh install.sh .acde
 | 会话登录时 `~/.local/share/acde/packages` 不存在的话，之后装进去的应用不会被发现 | 第一次装应用的人在启动器里找不到它 | `install.sh` 检测到这种情况就提示注销重登 |
 | 总管调用应用的动作时应用没开着，系统会把应用启动起来，但只等 10 秒让它登记处理函数 | Teable 从启动到页面加载完要 12–20 秒，页面登记得太晚：总管的第一次调用返回 `no_handler: teable registered no handler … within 10s`（12-07 实测），要靠总管自己重试 | 最先出现的后台服务窗口一两秒内就在，由它先登记全部 13 个动作并把调用接下；后端好了，它加载页面用的同一份 `images/acde.js`（只取动作那部分，不动窗口和菜单）作答，再打开 Teable 窗口并让它显示动作的结果（新建的表、看板）。Teable 窗口出现后它把登记撤掉，之后的调用照旧由 Teable 窗口的页面作答；Teable 窗口都关了、后台服务还没退出的那半分钟里它再接手。等后端超过 2 分钟就返回 `starting`，说明稍后再试。实测见「总管」一节 |
 | 应用刚装完的头一两秒，系统还没读到它在清单里声明的动作 | 这时调 Teable 的动作，0.15 秒就返回 `no_action: teable declares no action sign_up`（12-07 实测：装完 0 秒和 1.2 秒时各一次，2.4 秒时再调就正常） | 这时调用还没到应用，应用这边处理不了；过两三秒再调一次即可。正常使用碰不到，只有「装完马上让 Agent 操作」才会遇到 |
+| 基于 NixOS 的镜像（12-07 晚公开的 `dopameos-20261205T104051Z-reexported`）上，应用沙箱里的 `/lib64` 是一个指向 `usr/lib64` 的链接，而 `usr/lib64` 不存在。系统的动态加载器（启动预编译程序时先要找到的 `ld-linux-x86-64.so.2`）在 `/run/current-system/sw/share/nix-ld/lib/ld.so` | 随包的 PostgreSQL 和 Redis 是预编译程序，写死了去 `/lib64/ld-linux-x86-64.so.2` 找加载器：第一步 `initdb` 就报 `ENOENT`（没有那个文件），Teable 一直停在「正在启动…」（`build-12` 实测） | `src/server.ts`：引擎启动前检查，`/lib64/ld-linux-x86-64.so.2` 不存在而系统的加载器在，就把沙箱里的 `/lib64` 换成一个目录，里面放一个指向系统加载器的链接，并写一行日志（`no loader at /lib64/ld-linux-x86-64.so.2 in this sandbox: linked it to the system's …`）。沙箱的根目录是应用自己的内存盘，这个改动只在这个沙箱里，关掉应用就没有了，不碰系统。别的镜像上加载器本来就在，这段不执行（12-05 的镜像上实测：日志里这一行出现 0 次，`/lib64` 没有被动过） |
+| 同一个镜像上，C++ 运行库 `libstdc++.so.6` 不在默认的查找路径里，只在 `/run/current-system/sw/share/nix-ld/lib` | Teable 处理图片用的原生模块 sharp 加载失败（`ERR_DLOPEN_FAILED: libstdc++.so.6: cannot open shared object file`），后端起不来 | 只在上一行的情况成立时，给引擎进程的 `LD_LIBRARY_PATH` 加上这个目录；启动 PostgreSQL 和 Redis 时再把它去掉，它们只用包里自带的库 |
+| 同一个镜像上，Prisma（Teable 访问数据库用的库）认不出系统的 OpenSSL 版本，按 1.1 去找它的查询引擎 | 包里只有 OpenSSL 3 的那一份，报 `Prisma Client could not locate the Query Engine for runtime "debian-openssl-1.1.x"`，后端起不来 | 只在上两行的情况成立时，用环境变量 `PRISMA_QUERY_ENGINE_LIBRARY` 直接指到包里 OpenSSL 3 的那份引擎文件（`@prisma/engines` 里的 `libquery_engine-debian-openssl-3.0.x.so.node`） |
 
 另外：最小化的后台服务窗口不会被系统降速（实测最小化前后接口延迟中位数都是 28 毫秒）。隐藏窗口（`hide()`）在 acdes 0.2.1 上会在屏幕上留一个窗口轮廓，所以用最小化。
 
@@ -122,15 +127,15 @@ sh install.sh .acde
 2. **建表、字段、筛选排序**：新建空间、数据库，在默认表里加字段 Qty（数字）、Status（单选：Todo / Done）、Due（日期），录 3 条记录。点 Filter 加「Status is Done」，点 Sort 加「Qty 降序」→ 只剩 Status 为 Done 的记录，按 Qty 从大到小排。
 3. **公式、关联、汇总**：加公式字段 Total = `{Qty} * {Price}`；新建表 Customers，在原表加关联字段指向它，并给几条记录选上同一个客户；在 Customers 表加汇总字段 sum(Total) → 汇总等于这几条记录的 Total 之和。改其中一条的 Qty，公式和汇总随即更新。
 4. **两个窗口实时同步**：菜单栏「文件 › 新窗口」（Ctrl+N）开第二个窗口，两个窗口打开同一张表。在一个窗口改单元格、移动看板卡片、加记录，另一个窗口不用刷新就能看到。
-5. **导入 CSV、看板视图**：在数据库侧栏点「Create」→「CSV file」→ 点上传区域，在系统的文件选择框里选一个 CSV 文件 → 核对列名和类型后点「Import」（第一次会弹一个提示，点「Confirm and continue」）→ 生成新表，行数和列名与文件一致。导入的文字列是文本类型（预览里的类型下拉虽然列出「Single select」，选了也按文本导入，这是 Teable 原版的行为）：在列头上点右键 →「Edit field」→ 类型改成「Single select」→「Save」→「Confirm」，原有的值自动变成选项。然后在这张表上新建 Kanban 视图，按这个单选字段分列。
+5. **导入 CSV、看板视图**：在数据库侧栏点「Create」→「CSV file」→ 点上传区域，在系统的文件选择框里选一个 CSV 文件（基于 NixOS 的那个镜像上选择框不出现：改点菜单「表格 › 从文件新建表…」，在 Teable 自己的文件列表里点这个 CSV 文件，同样得到新表，见「新功能」5 和「已知问题」第一条） → 核对列名和类型后点「Import」（第一次会弹一个提示，点「Confirm and continue」）→ 生成新表，行数和列名与文件一致。导入的文字列是文本类型（预览里的类型下拉虽然列出「Single select」，选了也按文本导入，这是 Teable 原版的行为）：在列头上点右键 →「Edit field」→ 类型改成「Single select」→「Save」→「Confirm」，原有的值自动变成选项。然后在这张表上新建 Kanban 视图，按这个单选字段分列。
 
 **自动验证**（脚本在 `e2e/` 和 `scripts/`）：
 
 - `e2e/core-api.ts`：通过 HTTP API 走一遍第 1、2、3、5 条，共 8 项检查。加 `ACDEV_SESSION=vm` 时请求从 `acdev vm` 里 Teable 窗口的页面发出（自动跳过「Teable 后台服务」窗口）。
 - `e2e/realtime-window.ts`：对应第 4 条。开第二个窗口（和菜单「新窗口」同一个调用），两个窗口登录同一账号、打开同一个看板；窗口 1 改卡片名、换列、加记录，检查窗口 2 不刷新就跟着变。对 `acdev vm` 里装好的应用运行：`ACDEV_SESSION=vm bun e2e/realtime-window.ts`。
-- `e2e/ui-walk.ts`：用真实的鼠标和键盘把五条从头到尾做一遍（注册、退出、登录；建空间、数据库、两张表；在网格里打字、用表单加记录；筛选、排序；公式、关联、汇总，改源数据；经系统的文件选择框导入 CSV，把文字列转成单选，建看板；Ctrl+N 开第二个窗口，在里面改卡片、加记录，看第一个窗口跟着变），第一遍 25 步，第二遍 24 步。要点的东西按界面上看得见的文字找，点和敲都是系统级的输入（虚拟机里经 QEMU 送进客户机的鼠标键盘，和人操作走同一条路）；每一步做完后的结果从页面的接口读回来核对（网格是画在画布上的，读不到单元格文字）。每一步记两个时间：整步用时，和最后一次输入到结果出现的时间；后者超过 10 秒、或者页面上出现报错提示，这一步就算不过。第二遍加 `UI_WALK_EMAIL=<第一遍的邮箱>`，用第一遍的账号和数据接着做（先核对第一遍的表和数都还在，新表名字后面带 2）。只有一处不是鼠标键盘做的：开头把窗口调成 1240×620（经 `acde:window`），因为应用的窗口没有可以拖的边。导入用的文件是 `e2e/people.csv`，要先放到被测机器上（默认 `/home/tester/Documents/people.csv`，或用 `UI_WALK_CSV` 指定）。运行方式见脚本开头。
+- `e2e/ui-walk.ts`：用真实的鼠标和键盘把五条从头到尾做一遍（注册、退出、登录；建空间、数据库、两张表；在网格里打字、用表单加记录；筛选、排序；公式、关联、汇总，改源数据；经系统的文件选择框导入 CSV，把文字列转成单选，建看板；Ctrl+N 开第二个窗口，在里面改卡片、加记录，看第一个窗口跟着变），第一遍 25 步，第二遍 24 步。要点的东西按界面上看得见的文字找，点和敲都是系统级的输入（虚拟机里经 QEMU 送进客户机的鼠标键盘，和人操作走同一条路）；每一步做完后的结果从页面的接口读回来核对（网格是画在画布上的，读不到单元格文字）。每一步记两个时间：整步用时，和最后一次输入到结果出现的时间；后者超过 10 秒、或者页面上出现报错提示，这一步就算不过。第二遍加 `UI_WALK_EMAIL=<第一遍的邮箱>`，用第一遍的账号和数据接着做（先核对第一遍的表和数都还在，新表名字后面带 2）。只有一处不是鼠标键盘做的：开头把窗口调成 1240×620（经 `acde:window`），因为应用的窗口没有可以拖的边。导入用的文件是 `e2e/people.csv`，要先放到被测机器上（默认 `/home/tester/Documents/people.csv`，或用 `UI_WALK_CSV` 指定）。导入这一步有三种走法，用 `UI_WALK_IMPORT` 选：不设是原版的路（系统的文件选择框）；`list` 是按 Ctrl+Shift+F 打开 Teable 自己的文件列表，用鼠标点「文档」再点这个文件（「新功能」5；系统的选择框不出现的镜像上用这个）；`open` 是把文件交给 Teable 打开（等于 `acdev open teable <文件>`，「新功能」1）。运行方式见脚本开头。
 - `e2e/persist.ts`：写入 200 行和一个附件，之后检查数据和附件都还在。
-- `e2e/new-features.ts`：「新功能」一节的四项，见那一节。
+- `e2e/new-features.ts`：「新功能」一节的五项，见那一节。
 - `scripts/test-package.sh`：按 Dopame OS 的方式启动打好的包（全新环境变量、数据目录作工作目录、acdev 的 listen 预加载、Bun；没有桌面，所以设 `TEABLE_WINDOWS=one` 走单窗口方式），依次：跑 `core-api`；写数据；像页面加载那样重启后端（引擎要留着，新后端 5 秒内要能应答）并核对数据；像关应用那样 SIGKILL 所有进程，再启动并核对数据。CI 每次推送都跑，Mac 上用 `scripts/test-package-in-docker.sh`。
 
 **12-04 实测记录**（`acdev vm`，ISO 装出来的 Dopame OS 2026-12-03、acdes 0.2.1；装的是 main 的 CI 发布包 `build-3`，提交 `67c5957`）：
@@ -182,6 +187,19 @@ sh install.sh .acde
   - 内存：两遍走查后后端沙箱 1139 / 1172 MB，界面窗口的沙箱 281 / 380 MB，上限 4 GiB，没有被限速。后端这个数比 12-03 镜像上高（那边被 1 GiB 压在 0.9 GiB 上下，多出来的文件缓存会被回收）；这一轮没有记进程自己占用和文件缓存各是多少，重开后刚启动时是 704 MB，其中进程自己占用 671 MB。
 - 没有验的：真机；从 12-03 的系统升级到这个系统后旧数据还在不在（代码里是「已经有数据库的目录优先」，没有实测）；长时间使用（每轮连续操作约 10 分钟）。
 
+**12-07 在基于 NixOS 的镜像上**（`dopameos-20261205T104051Z-reexported`，12-07 晚 `acdev vm fetch` 取到的镜像，下载后 SHA-256 与下载站一致；acdes 0.2.1-ces.9、引擎 `acde/1.1.1-ces.3`；全新的虚拟机）：
+
+- 怎么起的虚拟机：公开发布的 acdev 1.2.3 起不了这个镜像（`acdev vm start` 报 `failed to open file '/usr/local/bin/acdevd.new' … No such file or directory`，随后 `the start did not finish`）。测试用的是和这个镜像配套的 acdev 1.2.3-ces.2。
+- `build-12` 原样：按「怎么装」的命令装好，从启动器点开，132 秒后仍停在「Teable 正在启动…」。日志里先后是三个原因，改一个才露出下一个：`initdb` 报 `ENOENT`（沙箱里没有加载器）、sharp 找不到 `libstdc++.so.6`、Prisma 找不到查询引擎。处理办法见「为 Dopame OS 做的适配」表的最后三行。
+- 改后装的是什么：`build-12` 的安装目录，只把 `backend/src/server.js` 换成本次提交打出来的那份（在 12-05 镜像的虚拟机里从源码打包后取出；页面脚本 `images/acde.js` 两边 SHA-256 相同）。不是一份完整的新发布包。
+- 启动：清空数据后从启动器点开，17.0–18.5 秒到注册页（六次）。日志里有 `no loader at /lib64/ld-linux-x86-64.so.2 in this sandbox: linked it to the system's …` 一行，之后 `initdb`、157 个迁移、`Teable is ready`。
+- 走查：`e2e/ui-walk.ts` 第一遍 25 步、第二遍 24 步全过（最后一次输入到结果出现：中位数 0.57 / 0.63 秒，最慢 2.7 / 2.9 秒），没有一次等待超过 10 秒。导入 CSV 那一步用的是 `UI_WALK_IMPORT=open`（把文件交给 Teable 打开，等于 `acdev open teable people.csv`），因为这个镜像上系统的文件选择框不出现：按原来的走法，前 18 步通过后停在这一步，点上传区域没有反应（见「已知问题」第一条）。其余各步和别的镜像上一样，是真实的鼠标和键盘。加了「新功能」5 之后又走了两遍，导入这一步改用 `UI_WALK_IMPORT=list`（真实的键盘按 Ctrl+Shift+F、真实的鼠标点「文档」和 `people.csv`）：25 + 24 步全过，这样整条走查在这个镜像上没有一步绕开鼠标键盘（数字见「新功能」一节的 12-07 记录）。
+- `core-api`、`realtime-window`（另一个窗口 495–513 毫秒后看到改动）、`new-features` 全过。退出再打开 14.1 秒，重开前后账号和各表行数相同。
+- 动作（用 `acdev action`，不是总管自己调）：Teable 没开着、没有数据时 `sign_up` 16.0 秒返回成功并打开窗口；没开着、有数据时 `create_table` 13.3 秒；窗口开着时 0.36–1.30 秒；没开着时两个调用同时发，10.6 / 10.4 秒都成功。「总管」一节的整套动作、5 种报错、400 行结果的截断都和别的镜像上一样。
+- 后端日志 4721 行（三次启动）：没有 error 级别的记录，没有 `unhandled`、`uncaught`、`EROFS`、`FATAL`，只有 `pg_input_is_valid` 每次启动一行和那几种 warn。内存：两遍走查后后端沙箱峰值 896 MB、界面窗口的沙箱 388 MB，上限 4 GiB，没有被限速。
+- 同一份源码在另外两个镜像上的回归：**12-05 的镜像**，源码打包后全新安装，启动器到注册页 19.8 秒，走查 25 + 24 步全过，`core-api`、`realtime-window`、`new-features` 全过，退出重开 12.7 秒数据相同，整套动作正常，没开着时的调用 15.7 / 11.6 秒；日志里没有 error 级别的记录，`no loader at` 出现 0 次，引擎的环境里没有新加的三个变量。**12-03 的镜像**，在虚拟机里打包安装，没开着时 `sign_up` 17.2 秒、`create_table` 12.3 秒，整套动作和三套测试全过，日志 4386 行没有 error 级别的记录，后端沙箱峰值 727 MB（上限 1 GiB）；这一轮没有在 12-03 的镜像上重跑界面走查。
+- 没有验的：CI 打出的完整发布包装在这个镜像上（推送后补）；真机；这个镜像上由总管自己读界面、调动作；在「文件」应用里右键用 Teable 打开（验的是 `acdev open` 命令）；往附件列上传文件。
+
 **12-05 复查后端日志**（同一台虚拟机，`build-5` 的安装包换上本次提交的 `src/server.ts`）：对照「跑得稳」里「后端日志里没处理的异常」一条，把 `build-5` 全新安装后留下的日志从头查了一遍，发现三类问题并修掉：
 
 - 第一次打开空间页时有两条没处理的异常（Next.js 往只读的安装包目录里建图片缓存目录，`EROFS`）；每次启动有一条 error 级别的 `Failed to scan data database migrations: Data DB migrations directory not found`（Teable 按 `community/packages/db-data-prisma` 找迁移目录，数据目录里没有这个链接）；退出后再打开时有 13 条 PostgreSQL 的 `FATAL: not yet accepting connections`。处理办法见「为 Dopame OS 做的适配」表的最后两行，迁移目录是在数据目录里加了一个 `community` 链接。
@@ -196,7 +214,7 @@ sh install.sh .acde
 
 ## 新功能
 
-原版 Teable 是网页应用，没有下面这四项；它们都是 Dopame OS 版新加的，代码在 `images/acde.js`（补丁 0002）和 `acde.config.jsonc`。菜单栏多了一个「表格」菜单，放其中三项的命令。命令的结果显示在窗口底部的一行提示里，几秒后自己消失。
+原版 Teable 是网页应用，没有下面这五项；它们都是 Dopame OS 版新加的，代码在 `images/acde.js`（补丁 0002）和 `acde.config.jsonc`。菜单栏多了一个「表格」菜单，放其中四项的命令。命令的结果显示在窗口底部的一行提示里，几秒后自己消失。
 
 ### 1. 用 Teable 打开 CSV / TSV / Excel 文件
 
@@ -239,7 +257,20 @@ sh install.sh .acde
   4. 把链接改成不是表的地址（如 `teable://open/../../admin`）再打开，预期提示「这不是 Teable 的表链接」，页面不动。
 - 链接只在这台机器的这份数据里有效（表和视图的编号是本机数据库里的）。
 
-**自动验证**：`ACDEV_SESSION=vm TEABLE_TEST_CSV=/home/tester/Documents/people.csv bun e2e/new-features.ts`，对着 `acdev vm` 里开着的 Teable 窗口检查上面四项，共 13 项检查（Markdown 的内容和转义、Markdown 和制表符文本各建一张表并核对单元格、没有表格时的提示、链接的复制和由系统打开、非法链接被拒、打开文件导入一张表、窗口刷新后不重复导入）。
+### 5. 从文件新建表（Teable 自己的文件列表）
+
+- **用途**：在 Teable 窗口里点两下，把「文档」「下载」「桌面」里的一个 CSV / TSV / Excel 文件变成一张新表，不经过系统的文件选择框。原版的导入要点「Create › CSV file」→ 上传区域 → 在系统的选择框里找文件 → 核对列 → 点 Import，五步，而且全靠系统的选择框；基于 NixOS 的那个镜像上选择框不出现（见「已知问题」第一条），原版的导入在那里根本用不了。这一项用系统给应用的文件接口（`acde:fs`）自己列文件夹，哪个镜像上都能用。
+- **验证步骤**：
+  1. 准备一个 CSV 文件放在「文档」里，例如功能 1 第 1 步的 `~/Documents/people.csv`。
+  2. 打开 Teable 并登录，点菜单「表格 › 从文件新建表…」（Ctrl+Shift+F）。
+  3. 预期：窗口中间出现一个列表，标题「从文件新建表」，上面一排是「桌面」「文档」「下载」三个按钮，当前是「文档」；列表里只有子文件夹和表格文件（`.csv`、`.tsv`、`.tab`、`.xlsx`、`.xls`），别的文件不显示；每个文件右边是大小和修改日期。
+  4. 点 `people.csv`。预期：列表关掉，底部先提示「正在读取 people.csv…」，几秒后提示「已导入 people.csv：表「people」4 行」，窗口显示新表（Name、Score、Team 三列，4 行）。
+  5. 再点一次菜单，点「取消」（或按 Esc、点列表外面的灰色区域）。预期：列表关掉，不建表。
+  6. 点子文件夹进到下一层，路径行右边出现「上一级」按钮；下次打开列表时回到上次选文件的那个文件夹。文件夹里没有表格文件时显示「这里没有 CSV、TSV 或 Excel 文件。」
+- 导入用的是功能 1 的同一段代码，所以放进哪个数据库、50 MB 的上限、Excel 每张工作表各成一张表、没登录时先提示登录，都和功能 1 一样。
+- Teable 只读这三个文件夹（清单里声明的 `capabilities.fs.roots`），不往里写任何东西；别的位置的文件，用功能 1（在「文件」应用里用 Teable 打开）。
+
+**自动验证**：`ACDEV_SESSION=vm TEABLE_TEST_CSV=/home/tester/Documents/people.csv bun e2e/new-features.ts`，对着 `acdev vm` 里开着的 Teable 窗口检查上面五项，共 16 项检查（Markdown 的内容和转义、Markdown 和制表符文本各建一张表并核对单元格、没有表格时的提示、链接的复制和由系统打开、非法链接被拒、打开文件导入一张表、窗口刷新后不重复导入；Teable 自己的文件列表只列表格文件、点一个文件得到一张带行的新表、取消不建表）。功能 5 这三项要求 `TEABLE_TEST_CSV` 指的文件直接放在「文档」里；列表里的点击在这个脚本里是在页面内触发的，用真实鼠标键盘点的是 `UI_WALK_IMPORT=list bun e2e/ui-walk.ts`。
 
 **12-04 实测记录**（`acdev vm`，acdes 0.2.1，屏幕 1280×800）。分两轮：推送前，在本机按 CI 的步骤构建整包（`scripts/build-in-docker.sh` → `acdev build` → 打包）装进虚拟机验；推送后，按「怎么装」的命令装 CI 发布包 `build-5`（提交 `313781f`）再验一遍。下面没有特别说明的是第一轮的结果。
 
@@ -260,6 +291,16 @@ sh install.sh .acde
   - 应用把自己的窗口提到前面的请求不生效（`requestActivate()`，另外试了 `requestAttention()`、`show()`、先最小化再恢复等六种做法都不行），只有新开的窗口会到最前面。所以不在最前面的 Teable 窗口收到文件或链接时，转给一个新窗口。
   - 登录是一次整页加载，而只有「为这个文件打开的窗口」才会被重新投递。所以没登录时把文件存进 IndexedDB，登录后的页面取出来导入（等半小时，过期就丢掉）。
 
+**12-07 实测记录（功能 5）**（`acdev vm`，屏幕 1280×800）。在两个镜像上测，都还没有提交和推送，所以测的不是 CI 的发布包：`dopameos-20261205T020004Z`（acdes 0.2.1_ces.7）上是在虚拟机里用带这项改动的源码 `acdev build` 出的包，`sh install.sh` 装上；基于 NixOS 的 `dopameos-20261205T104051Z-reexported`（acdes 0.2.1-ces.9，镜像原样，系统的文件选择框不出现）上是已装的 `build-12` 换上这次构建出的清单、后端入口和页面脚本三个文件。两边都先删掉 Teable 的数据，从启动器打开（19.5 秒 / 17.2 秒到注册页）。
+
+- **走查，导入一步用新列表**（`UI_WALK_IMPORT=list`，真实的键盘和鼠标）：基于 NixOS 的镜像上第一遍 25 步、第二遍 24 步全过，两遍的导入都走新列表，这一步整步约 6 秒（从点文件到新表出现 2.6 / 2.4 秒）；全部步骤「最后一次输入到结果出现」中位数 0.49 / 0.59 秒，最慢 2.6 / 2.7 秒。12-05 镜像上第一遍走新列表（25 步全过，导入整步 6.2 秒，点文件到新表出现 2.5 秒），第二遍走原版的路（系统的文件选择框，24 步全过，导入整步 15.1 秒），说明加了这项功能后原来的导入没有受影响。
+- **菜单和快捷键**：真实键盘按 Ctrl+Shift+F，列表出现，三个按钮是「桌面」「文档」「下载」，「文档」里列出 `people.csv`（67 B）和日期；点到「下载」「桌面」显示「这里没有 CSV、TSV 或 Excel 文件。」；按 Esc 列表关掉，不建表。
+- **`e2e/new-features.ts`** 16 项全过（两个镜像各一遍）。`e2e/core-api.ts`、`e2e/realtime-window.ts` 也都全过。
+- **子文件夹**（两个镜像各一遍，点击在页面内触发）：「文档」里放了 `reports/2026/towns.csv` 和一个 `notes.txt`。列表显示文件夹 `reports` 和表格文件，不显示 `notes.txt`；点进 `reports` → `2026`，路径行显示「文档 / reports / 2026」和「上一级」按钮；点「上一级」回到 `reports`；再进去点 `towns.csv`，得到表 towns（2 行），底部提示「已导入 towns.csv：表「towns」2 行。」；再打开列表，直接停在「文档 / reports / 2026」。
+- **别的文件类型**（12-05 镜像）：点 `cities.tsv` 得到表 cities（2 行）；点两张工作表的 `orders.xlsx` 得到 Orders（3 行）和 Stock 两张表，提示「另有 1 张表来自其他工作表」。
+- 基于 NixOS 的镜像上测完退出 Teable 再从启动器打开：12.7 秒，账号、表和行数都没变。后端日志（4090 行）没有 error 级。内存：基于 NixOS 的镜像上重开后后端沙箱 704 MB、窗口沙箱 197 MB；12-05 镜像上连续跑完两遍走查和三套测试、没有重启，后端沙箱 1159 MB（峰值 1204 MB）、窗口沙箱 295 MB（峰值 438 MB），这两个镜像上沙箱的上限是 4 GiB，没有被限速，没有进程因内存被结束。
+- 没有验的：CI 打出的完整发布包（推送后补）；12-03 的镜像；真机；50 MB 以上的文件只看了代码里的限制；文件夹里有几百个文件时列表的速度；U 盘和用户另外授权的文件夹（列表只列「桌面」「文档」「下载」三处）。
+
 
 ## 开发
 
@@ -271,6 +312,7 @@ sh install.sh .acde
 
 ## 已知问题
 
+- **基于 NixOS 的镜像（`dopameos-20261205T104051Z-reexported`）上，点「上传」不出文件选择框**（系统的问题，应用里绕不开）：网页点上传区域时，引擎要向系统的 `xdg-desktop-portal` 服务要一个选文件的窗口。这个镜像上该服务起不来：它的单元文件写着 `Requisite=graphical-session.target`，而这个目标在 Dopame 的会话里没有被激活，系统日志里一次开机有近 300 条 `Dependency failed for Portal service`。结果是「Create › CSV file」的对话框里点上传区域没有任何反应（12-07 实测；12-03、12-05 的镜像上选择框正常）。测试时手动把这个服务启动起来，选择框能弹出、也能选中文件，但选中的文件没有交到页面上，可见不只是服务没启动这一处；再往下没有查。在系统修好之前，这个镜像上把文件导进 Teable 有四条路：① 菜单「表格 › 从文件新建表…」（Ctrl+Shift+F），在 Teable 自己的文件列表里点「文档」「下载」「桌面」里的表格文件（「新功能」5，就是为这个情况加的；这个镜像上用真实的鼠标键盘验过）；② 命令 `acdev open teable <文件>`，或在「文件」应用里右键表格文件 →「打开方式…」→ Teable（见「新功能」1；这个镜像上验的是命令这一种）；③ 复制表格内容后点菜单「表格 › 从剪贴板新建表」（「新功能」2）；④ 总管或 Agent 调动作 `import_csv`。这两个问题已经报给平台：[libacde#36](https://github.com/0x00-Community/libacde/issues/36)（沙箱里的加载器，见「为 Dopame OS 做的适配」）和 [libacde#37](https://github.com/0x00-Community/libacde/issues/37)（文件选择框）。往附件列里上传文件用的是同一个选择框，同样受影响（没有单独测）。
 - **程序坞里多一个「Teable 后台服务」**：2026-12-03 的 Dopame OS 给每个窗口的沙箱 1 GiB 内存，Teable 的后端和界面放不进同一个沙箱，所以后端由一个最小化的窗口托管（见「为 Dopame OS 做的适配」）。12-05 的镜像把上限放宽到了 4 GiB，但这个做法没有改：改回单窗口要重新验一遍，而且旧镜像上会放不下。它在所有 Teable 窗口关掉约半分钟后自己退出。手动关掉它，后端会停，还开着的 Teable 窗口要等约 10 秒（由那个窗口的沙箱重新启动后端）才恢复，期间操作会等待或报一次错；数据不丢。如果系统以后允许应用申请更多内存，或者让后端单独占一个沙箱，这个窗口就可以去掉。
 - **看板超过两列要拉宽窗口**：窗口默认 960×600（清单里的 `size`；从启动器打开时生效，用开发命令 `acdev open` 打开时是系统默认的 800×600）。Teable 只画窗口里看得见的列，窗口不够宽时靠右的列只显示卡片数量，把窗口拉宽即可。拉过一次以后会记住：系统在整页加载（刷新、登录后跳转）时会把窗口变回默认大小，`images/acde.js` 记下你上次拉成的大小并在加载后恢复（实测拉到 1000×560 再刷新，仍是 1000×560）；没拉过的时候恢复成 960×600。页面改不了窗口的位置。
 - **窗口开多了，新窗口会有一部分在屏幕外**：系统把每个新窗口放在上一个的右下方一点，窗口不会自己避开屏幕边缘。Teable 的窗口宽 960，在 1280 宽的屏幕上，桌面上已经有三四个窗口时，新开的 Teable 窗口右边会有几十像素在屏幕外（实测第 4 个窗口超出 80 像素）。窗口拉大过以后更容易碰到：新窗口沿用记住的大小（实测记住 1240 宽时，Ctrl+N 开出的第二个窗口右边就有一截在屏幕外，表单的「Create」按钮要把窗口拖回来才点得到）。应用自己移动不了窗口（`center()` 和带坐标的 `setBounds` 实测都不生效），需要手动拖回来，或者先关掉不用的窗口。用文件、链接打开 Teable 时新开的窗口也是这样。
