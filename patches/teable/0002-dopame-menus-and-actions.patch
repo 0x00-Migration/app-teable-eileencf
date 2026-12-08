@@ -22,11 +22,11 @@ new file mode 100644
 +  const host = window.__teableHost === true
 +  let hostShows
 +  // A file picked in the system's file dialog has no type on the Dopame OS image of 2026-12-08, which
-+  // is based on NixOS: File.type is '' there, also for new File([], 'x.csv') (the system's list of file
-+  // types is not where the page looks for it). Teable's import takes a file only if its type is on its
-+  // list, so a picked CSV file was refused ("File format is not supported") and the import stayed at
-+  // its upload area, while the images before that one took the same file. So a file without a type
-+  // says the one its name ends in.
++  // is based on NixOS: File.type is '' there (the app's runtime has no XDG_DATA_DIRS, and the system's
++  // list of file types is not under /usr/share). Teable's import takes a file only if its type is on
++  // its list, so a picked CSV file was refused ("File format is not supported") and the import stayed
++  // at its upload area, while the images before that one took the same file. So a file without a type
++  // says the one its name ends in (also one made on the page without a type).
 +  if (!host && typeof File === 'function') {
 +    const office = 'application/vnd.openxmlformats-officedocument.'
 +    const byEnding = {
