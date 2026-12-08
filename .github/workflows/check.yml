@@ -19,8 +19,8 @@ concurrency:
 env:
   # acdev 1.2.3: the backend runs on Bun (the line the Star Hunter rules are written for).
   # The current install.sh only knows the 2.x package layout, so 1.2.3 is unpacked by hand below.
-  ACDEV_VERSION: 1.2.3
-  ACDEV_DIST: https://dl.0x00.community/agentcomputer/acdev
+  ACDEV_VERSION: 1.2.3-ces.7
+  ACDEV_DIST: https://dl.0x00.community/ces/acdev
 
 jobs:
   package:
@@ -40,7 +40,7 @@ jobs:
         run: |
           set -eu
           tmp=$(mktemp -d)
-          base="$ACDEV_DIST/$ACDEV_VERSION"
+          base="$ACDEV_DIST/ces-7"
           curl -fsSL --retry 3 "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"
           for f in "acdev-$ACDEV_VERSION.tar.gz" acdevrt-x86_64-unknown-linux-gnu.tar.zst acdevtools-x86_64-unknown-linux-gnu.tar.zst; do
             curl -fsSL --retry 3 "$base/$f" -o "$tmp/$f"
