@@ -140,9 +140,9 @@ const LOADER = '/lib64/ld-linux-x86-64.so.2'
 
 function systemLibraries() {
   if (process.platform !== 'linux' || process.arch !== 'x64' || !existsSync(join(SYSTEM_LIBS, 'ld.so'))) return
-  // A loader that is there and is not the link made below: the system sees to such programs itself.
-  const loader = lstatSync(LOADER, { throwIfNoEntry: false })
-  if (loader && !(loader.isSymbolicLink() && readlinkSync(LOADER) === join(SYSTEM_LIBS, 'ld.so'))) return
+  // Also when the system itself provides /lib64/ld-linux-x86-64.so.2 (a nix-ld link): that serves programs
+  // started from disk, but what Bun loads into this process (Prisma's engine, sharp) still needs SYSTEM_LIBS on
+  // the library path, and Prisma still needs to be told its engine. ensureLoader() leaves an existing loader alone.
   return SYSTEM_LIBS
 }
 
