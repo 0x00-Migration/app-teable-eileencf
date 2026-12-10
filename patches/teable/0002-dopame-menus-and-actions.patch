@@ -2,7 +2,7 @@ diff --git a/apps/nextjs-app/public/images/acde.js b/apps/nextjs-app/public/imag
 new file mode 100644
 --- /dev/null
 +++ b/apps/nextjs-app/public/images/acde.js
-@@ -0,0 +1,920 @@
+@@ -0,0 +1,1249 @@
 +// Teable on Dopame OS: the window's menus, the actions agents can ask of the app
 +// (acde.config.jsonc "actions"), and what the Dopame OS version adds to Teable: files and links
 +// opened with Teable, a table made from the clipboard or from a file picked in Teable's own list
@@ -305,6 +305,335 @@ new file mode 100644
 +  }
 +
 +  const plain = (records) => records.map((record) => ({ id: record.id, ...record.fields }))
++
++  // ----- For an agent that works by reading the page (README "总管") -----
++  // The system's manager AI can use Teable without the actions: it reads a window's elements (their
++  // roles and names) and clicks them. Two things stood in its way on a table's page.
++
++  // 1. A button that shows only an icon had no name: at the width the window opens with, the
++  // toolbar keeps the words of Filter, Sort and Group in a hidden <span>, and the buttons for a
++  // view, a search, undo, a table's menu or closing a record never had words. Each gets its name
++  // (aria-label): the hidden words, else what its icon stands for. The name follows what it is
++  // taken from (a filter put on changes the words, a table is renamed).
++  const iconNames = {
++    'Down': ['14vj4yy'],
++    'Back': ['o8s2c9'],
++    'Forward': ['gprgsp'],
++    'Up': ['8mrr96'],
++    'Sort': ['1057ahz', 'geddh'],
++    'Open': ['1q4ta9n'],
++    'Notifications': ['vieuxa'],
++    'Confirm': ['1ic9rkf'],
++    'Expand': ['fk3fd6', '1hrluxm', '9j6yco'],
++    'Previous': ['eshz7s'],
++    'Next': ['yyy5rp'],
++    'Collapse': ['1juv9rc'],
++    'Collapse panel': ['l6heww'],
++    'Expand panel': ['k1emv1'],
++    'Choose': ['1y21xg4'],
++    'API': ['qcwbzx'],
++    'Copy': ['q3y7c6'],
++    'Download': ['1xxcvif'],
++    'Drag to reorder': ['1pvwwyu'],
++    'Edit': ['1ickh6t', 'i54gpy'],
++    'Export': ['mj2got'],
++    'Show': ['1h1jt5d'],
++    'Hide fields': ['gstq08'],
++    'Filter': ['pi8tmq'],
++    'Help': ['1c0o566'],
++    'History': ['1uxlp94'],
++    'Home': ['965acn'],
++    'Import': ['vmzw1'],
++    'Info': ['1hbt9pp'],
++    'Group': ['1q82t88'],
++    'Copy link': ['w5pzs0'],
++    'Lock': ['1wiqssk'],
++    'Menu': ['ky85rj'],
++    'Comments': ['z8r5qw'],
++    'Shrink': ['11qq12k'],
++    'More': ['1ogozsp'],
++    'Add': ['1ub0q63', '5jvm2h'],
++    'Refresh': ['11nbvvg'],
++    'Retry': ['yzi3b5'],
++    'Row height': ['1yv1n6y', '1lj4gy4', '1u44hjj', '1yxe9e'],
++    'Search': ['1rhi49s'],
++    'Settings': ['zabr94'],
++    'Share': ['1nbsu02'],
++    'Show or hide the sidebar': ['1ecqo97'],
++    'Favorite': ['878i4t'],
++    'Teable: all spaces': ['1acqms6'],
++    'Delete': ['w2u4i2', '1qs70lq'],
++    'Undo': ['1pvllkv'],
++    'Redo': ['1hkqdvz'],
++    'Invite': ['dhh9vs'],
++    'Close': ['1wl4kp5'],
++    'Clear': ['1jhh31c'],
++    'Zoom in': ['1pabxma'],
++    'Zoom out': ['15jet9j'],
++  }
++  const iconOf = {}
++  for (const [name, keys] of Object.entries(iconNames)) for (const key of keys) iconOf[key] = name
++  const lucideNames = { x: 'Close', list: 'All views', plus: 'Add', search: 'Search', 'chevron-up': 'Collapse', 'chevron-down': 'Expand', 'chevron-left': 'Previous', 'chevron-right': 'Next', 'more-horizontal': 'More', ellipsis: 'More', trash: 'Delete', 'trash-2': 'Delete', copy: 'Copy', pencil: 'Edit', settings: 'Settings', check: 'Confirm' }
++  const hashed = (text) => {
++    let hash = 5381
++    for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0
++    return hash.toString(36)
++  }
++  function nameFor(button) {
++    const words = button.querySelector('span.hidden')?.textContent.trim()
++    if (words) return words
++    if (button.textContent.trim() || button.title) return
++    const svg = button.querySelector('svg')
++    if (!svg) return
++    const lucide = /\blucide-([a-z0-9-]+)/.exec(svg.getAttribute('class') ?? '')?.[1]
++    let name = lucide ? lucideNames[lucide] : iconOf[hashed([...svg.querySelectorAll('path')].map((path) => path.getAttribute('d')).join('|'))]
++    if (!name) return
++    // What it adds, or whose menu it is, where the page says.
++    if (name === 'Add' && button.parentElement?.querySelector('svg.lucide-list')) name = 'Add view'
++    const pair = (name === 'Collapse' || name === 'Expand') && button.parentElement?.querySelectorAll(':scope > button').length === 2
++    if (pair) name = name === 'Collapse' ? 'Previous record' : 'Next record'
++    const item = name === 'More' && button.closest('[role=treeitem]')
++    if (item) name = `More: ${item.textContent.trim().slice(0, 60)}`
++    return name
++  }
++  function nameButtons() {
++    // In a record's panel the name of a field stands beside its input, not on it; and the place a
++    // formula is written in is an empty box until there is one.
++    for (const row of document.querySelectorAll('[class~="group/field-row"]')) {
++      const label = row.firstElementChild
++      const name = label?.textContent.trim().slice(0, 60)
++      const input = name && [...row.querySelectorAll('input, textarea, [role=combobox]')].find((element) => !label.contains(element))
++      if (input && (!input.hasAttribute('aria-label') || input.dataset.acdeField) && input.getAttribute('aria-label') !== name) {
++        input.setAttribute('aria-label', name)
++        input.dataset.acdeField = '1'
++      }
++    }
++    for (const formula of document.querySelectorAll('code[aria-haspopup]')) {
++      if (formula.textContent.trim()) formula.removeAttribute('aria-label')
++      else formula.setAttribute('aria-label', 'Formula: click to write it')
++    }
++    for (const button of document.querySelectorAll('button:not([aria-label]), [role=button]:not([aria-label]), [data-acde-named]')) {
++      const name = nameFor(button)
++      if (name) {
++        if (button.getAttribute('aria-label') !== name) button.setAttribute('aria-label', name)
++        button.dataset.acdeNamed = '1'
++      } else if (button.dataset.acdeNamed) {
++        button.removeAttribute('aria-label')
++        delete button.dataset.acdeNamed
++      }
++    }
++  }
++
++  // 2. The grid is drawn on a canvas: no element stood for a row, a cell or a column, so the
++  // records could not be read, and a field could only be added or changed by clicking a place on
++  // the drawing. The grid view open here is given a list of elements, each 2 px square and without
++  // a look of its own, along the grid's left edge: "Add field", a column header per field of the
++  // view (clicked: Teable's own settings of that field) and a row per record (the first 100, in
++  // the view's order and under its filter; named by its cells' text; clicked: Teable's own panel of
++  // that record, where its fields are changed). It follows the data: read again when the page
++  // hears of a change over Teable's live connection, and when another table or view is shown.
++  const kindNames = { singleLineText: 'text', longText: 'long text', number: 'number', singleSelect: 'single select', multipleSelect: 'multiple select', date: 'date', checkbox: 'checkbox', formula: 'formula', link: 'link to another table', rollup: 'rollup', conditionalRollup: 'rollup', attachment: 'attachment', user: 'user', rating: 'rating', autoNumber: 'auto number', createdTime: 'created time', lastModifiedTime: 'last modified time', createdBy: 'created by', lastModifiedBy: 'last modified by', button: 'button' }
++  const listed = 100
++  let list, listKey, listAt, listTimer, listRound = 0
++  const gridCanvas = () => [...document.querySelectorAll('main canvas, canvas')].find((canvas) => {
++    const box = canvas.getBoundingClientRect()
++    return box.width > 200 && box.height > 100
++  })
++  const openOf = () => {
++    const [, baseId, tableId, viewId] = location.pathname.match(/^\/base\/([^/]+)\/table\/([^/]+)(?:\/([^/]+))?/) ?? []
++    return { baseId, tableId, viewId }
++  }
++  function place() {
++    const box = gridCanvas()?.getBoundingClientRect()
++    if (!list || !box) return
++    const at = `${Math.round(box.left)},${Math.round(box.top)},${Math.round(box.height)}`
++    if (at === listAt) return
++    listAt = at
++    Object.assign(list.style, { left: `${Math.round(box.left)}px`, top: `${Math.round(box.top)}px`, maxHeight: `${Math.max(2, Math.floor(box.height / 2) * 2)}px` })
++  }
++  // Behind a dialog that takes the whole page (the page is then hidden from what reads it) the list
++  // is not there either.
++  function shade() {
++    if (list) list.style.display = gridCanvas()?.closest('[aria-hidden="true"]') ? 'none' : 'flex'
++  }
++  function unlist() {
++    listRound++
++    list?.remove()
++    list = listKey = listAt = undefined
++  }
++  function entry(role, name, onClick, cells = []) {
++    const element = document.createElement('div')
++    element.setAttribute('role', role)
++    element.setAttribute('aria-label', name)
++    element.style.cssText = 'flex: none; width: 2px; height: 2px; pointer-events: auto'
++    for (const cell of cells) {
++      const inside = document.createElement('div')
++      inside.setAttribute('role', 'gridcell')
++      inside.setAttribute('aria-label', cell)
++      inside.style.cssText = 'position: absolute; width: 2px; height: 2px; pointer-events: none'
++      element.append(inside)
++    }
++    element.addEventListener('click', (event) => {
++      event.stopPropagation()
++      try { onClick() } catch {}
++    })
++    return element
++  }
++  async function listRecords() {
++    const round = ++listRound
++    const { baseId, tableId, viewId: named } = openOf()
++    if (!tableId || !gridCanvas()) return unlist()
++    try {
++      // An address without a view shows the table's default view.
++      const viewId = named ?? (await api('GET', `/base/${baseId}/table/${tableId}/default-view-id`)).id
++      const [fields, { records }] = await Promise.all([
++        api('GET', `/table/${tableId}/field?viewId=${viewId}&filterHidden=true`),
++        api('GET', `/table/${tableId}/record?viewId=${viewId}&fieldKeyType=id&cellFormat=text&take=${listed}`),
++      ])
++      if (round !== listRound) return
++      if (tableId !== openOf().tableId || (openOf().viewId ?? viewId) !== viewId || !gridCanvas()) return unlist()
++      const settings = window.__teableFieldSetting?.getState?.()
++      const short = (value, most) => {
++        const text = String(value ?? '').replace(/\s+/g, ' ').trim()
++        return text.length > most ? `${text.slice(0, most)}…` : text
++      }
++      const entries = []
++      if (settings) entries.push(['button', 'Add field', () => settings.openSetting({ operator: 'add' })])
++      for (const field of fields) {
++        const kind = kindNames[field.type] ?? field.type
++        const name = `Field ${short(field.name, 60)} (${kind}${field.isComputed ? ', computed' : ''})`
++        entries.push(['columnheader', name, () => settings?.openSetting({ fieldId: field.id, operator: 'edit' })])
++      }
++      // What reads the page for an agent shows about 120 characters of a name. A row that fits is
++      // one name; in a table with rows that do not, a row is named by its first cell and the other
++      // cells follow as elements of their own (and fewer rows are listed).
++      const rows = records.map((record) => fields.map((field) => `${short(field.name, 40)}: ${short(record.fields[field.id], 60) || '(empty)'}`))
++      const wide = rows.some((cells) => cells.join('; ').length > 100)
++      const most = wide ? 30 : listed
++      rows.slice(0, most).forEach((cells, index) => {
++        const record = records[index]
++        entries.push(['row', `Row ${index + 1}. ${wide ? cells[0] : cells.join('; ')}`, () => {
++          const router = window.next.router
++          router.push({ pathname: router.pathname, query: { ...router.query, recordId: record.id } }, undefined, { shallow: true })
++        }, wide ? cells.slice(1) : []])
++      })
++      const more = records.length > most || records.length === listed ? `the first ${Math.min(most, records.length)}` : `all ${records.length}`
++      const title = `Rows of this grid as text (${more}): click a row to edit the record, a field to change it`
++      const key = JSON.stringify([tableId, viewId, title, entries.map(([role, name, , cells]) => [role, name, cells])])
++      if (key === listKey && list?.isConnected) return place()
++      listKey = key
++      list?.remove()
++      list = document.createElement('div')
++      list.id = 'teable-acde-rows'
++      list.setAttribute('role', 'grid')
++      list.setAttribute('aria-label', title)
++      // Above the grid, under Teable's dialogs and menus (z-index 50); only its entries take clicks.
++      list.style.cssText = 'position: fixed; z-index: 1; display: flex; flex-flow: column wrap; align-content: flex-start; pointer-events: none'
++      for (const [role, name, onClick, cells] of entries) list.append(entry(role, name, onClick, cells))
++      document.body.append(list)
++      listAt = undefined
++      place()
++    } catch {
++      if (round === listRound) unlist()
++    }
++  }
++  // At most one reading a second, the last asked for is always done.
++  let listLast = 0
++  function relist() {
++    clearTimeout(listTimer)
++    listTimer = setTimeout(() => {
++      listLast = Date.now()
++      listRecords()
++    }, Math.max(400, 1000 - (Date.now() - listLast)))
++  }
++
++  // 3. The dialog that picks the records a link field points to draws its list on a canvas as well.
++  // Opened from a record's panel, it is given the records of the other table as options (the first
++  // 50, by their titles). Clicked, an option links that record, or unlinks it when it is linked (its
++  // name says so), through Teable's API, and the dialog closes; the panel then shows the new value.
++  let rowClicked   // the name of the field whose row of a record's panel was last clicked
++  async function listLinks() {
++    const dialog = [...document.querySelectorAll('[role=dialog]')].find((dialog) => dialog.querySelector('canvas'))
++    const { tableId } = openOf()
++    const recordId = new URLSearchParams(location.search).get('recordId')
++    if (!dialog || dialog.dataset.acdeLinks || !tableId || !recordId || !rowClicked) return
++    dialog.dataset.acdeLinks = '1'
++    const links = (await api('GET', `/table/${tableId}/field`)).filter((field) => field.type === 'link')
++    const field = links.find((field) => field.name === rowClicked) ?? (links.length === 1 ? links[0] : undefined)
++    if (!field) return
++    const [{ records }, record] = await Promise.all([
++      api('GET', `/table/${field.options.foreignTableId}/record?fieldKeyType=id&cellFormat=text&take=50`),
++      api('GET', `/table/${tableId}/record/${recordId}?fieldKeyType=id`),
++    ])
++    if (!dialog.isConnected) return
++    const linked = [].concat(record.fields[field.id] ?? []).map((link) => link.id)
++    const options = document.createElement('div')
++    options.setAttribute('role', 'listbox')
++    options.setAttribute('aria-label', `Records to link in ${field.name}, as text: click one to link it, a linked one to unlink it`)
++    options.style.cssText = 'position: absolute; left: 0; top: 0; max-height: 100px; display: flex; flex-flow: column wrap; align-content: flex-start; pointer-events: none'
++    for (const other of records) {
++      const title = String(other.name ?? other.fields[field.options.lookupFieldId] ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || '(untitled)'
++      const has = linked.includes(other.id)
++      options.append(entry('option', has ? `${title} (linked: click to unlink)` : title, async () => {
++        const ids = has ? linked.filter((id) => id !== other.id) : field.isMultipleCellValue ? [...linked, other.id] : [other.id]
++        const value = field.isMultipleCellValue ? ids.map((id) => ({ id })) : ids.length ? { id: ids[0] } : null
++        try {
++          await api('PATCH', `/table/${tableId}/record/${recordId}`, { fieldKeyType: 'id', record: { fields: { [field.id]: value } } })
++        } catch (error) {
++          return notice(error.message, 9000)
++        }
++        const close = [...dialog.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Close')
++        if (close) close.click()
++        else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
++      }))
++    }
++    dialog.append(options)
++  }
++  if (!host) try {
++    document.addEventListener('click', (event) => {
++      const row = event.target.closest?.('[class~="group/field-row"]')
++      if (row) rowClicked = row.firstElementChild?.textContent.trim()
++    }, true)
++    let pending
++    new MutationObserver(() => {
++      if (pending) return
++      pending = setTimeout(() => {
++        pending = undefined
++        try { nameButtons(), shade() } catch {}
++        listLinks().catch(() => {})
++      }, 250)
++    }).observe(document.documentElement, { childList: true, subtree: true })
++    nameButtons()
++    // Teable's live connection (ShareDB over a WebSocket): an operation on a record, a field or a
++    // view, or a change of what a query matches, is a change to list again (the messages come
++    // wrapped by SockJS, their quotes escaped). The socket is met at its first send.
++    const send = WebSocket.prototype.send
++    const heard = new WeakSet()
++    WebSocket.prototype.send = function (...args) {
++      if (!heard.has(this)) {
++        heard.add(this)
++        this.addEventListener('message', (event) => {
++          if (typeof event.data === 'string' && /\\?"a\\?":\\?"(op|q)\\?"/.test(event.data) && openOf().tableId) relist()
++        })
++      }
++      return send.apply(this, args)
++    }
++    // Another table or view, the grid there or gone, the window resized: looked at once a second
++    // (the page alone, no request).
++    let seen
++    setInterval(() => {
++      const { tableId, viewId } = openOf()
++      const grid = Boolean(tableId && gridCanvas())
++      const now = `${tableId}/${viewId}/${grid}`
++      if (now !== seen) {
++        seen = now
++        // Not the rows of the table left, while those of the one opened are read.
++        unlist()
++        if (grid) relist()
++      } else place()
++      shade()
++    }, 1000)
++  } catch {}
 +
 +  // ----- What the Dopame OS version adds to Teable (README "新功能") -----
 +

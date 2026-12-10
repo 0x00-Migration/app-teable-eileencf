@@ -146,11 +146,28 @@ function systemLibraries() {
   return SYSTEM_LIBS
 }
 
+// Where that engine is depends on where the package was built. Built on Debian (CI, Docker), Prisma
+// puts it with its engines package. Built on such a system itself (the README's "从源码打包" on the
+// image of 2026-12-08), Prisma finds no OpenSSL at build time either and fetches the OpenSSL 1.1
+// engine into that place; the one for OpenSSL 3 is then only with the client generated from Teable's
+// main schema, which names it, and with Prisma's command-line tool. Without it Teable did not start
+// there ("Prisma cannot find the required `libssl` system library").
 function prismaEngine() {
   const packages = join(teableRoot, 'node_modules/.pnpm')
-  const engines = existsSync(packages) && readdirSync(packages).find((name) => name.startsWith('@prisma+engines@'))
-  const file = engines && join(packages, engines, 'node_modules/@prisma/engines/libquery_engine-debian-openssl-3.0.x.so.node')
-  return file && existsSync(file) ? file : undefined
+  if (!existsSync(packages)) return
+  const engine = 'libquery_engine-debian-openssl-3.0.x.so.node'
+  const places = [
+    ['@prisma+engines@', 'node_modules/@prisma/engines'],
+    ['@prisma+client@', 'node_modules/.prisma/client'],
+    ['prisma@', 'node_modules/prisma'],
+  ]
+  const names = readdirSync(packages)
+  for (const [start, inside] of places) {
+    for (const name of names) {
+      const file = name.startsWith(start) && join(packages, name, inside, engine)
+      if (file && existsSync(file)) return file
+    }
+  }
 }
 
 function ensureLoader() {

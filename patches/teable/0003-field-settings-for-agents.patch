@@ -1,0 +1,14 @@
+diff --git a/apps/nextjs-app/src/features/app/blocks/view/field/useFieldSettingStore.ts b/apps/nextjs-app/src/features/app/blocks/view/field/useFieldSettingStore.ts
+--- a/apps/nextjs-app/src/features/app/blocks/view/field/useFieldSettingStore.ts
++++ b/apps/nextjs-app/src/features/app/blocks/view/field/useFieldSettingStore.ts
+@@ -34,3 +34,10 @@
+     });
+   },
+ }));
++
++// Dopame OS: the page script (public/images/acde.js) opens this dialog for an agent that works by
++// reading the page's elements: on a grid, a field is otherwise added or changed only by clicking a
++// place on the canvas.
++if (typeof window !== 'undefined') {
++  Object.assign(window, { __teableFieldSetting: useFieldSettingStore });
++}
